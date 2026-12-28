@@ -95,16 +95,18 @@ private struct GameToolButton: View {
     var symbolBounceTrigger = 0
     let action: () -> Void
 
+    @Environment(\.gameTypography) private var typography
+
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: systemImage)
-                    .font(AppTypography.toolIcon)
+                    .font(typography.toolIcon)
                     .symbolRenderingMode(.monochrome)
-                    .frame(width: 28, height: 24)
+                    .frame(width: typography.toolIconFrame.width, height: typography.toolIconFrame.height)
                     .symbolEffect(.bounce, options: .nonRepeating, value: symbolBounceTrigger)
                 label
-                    .font(AppTypography.toolLabel)
+                    .font(typography.toolLabel)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)

@@ -26,6 +26,8 @@ struct GameHeaderView: View {
     /// 경과 시간 표시 문자열(예: "01:23"). 계산은 상위 책임.
     let elapsedTimeText: String
 
+    @Environment(\.gameTypography) private var typography
+
     var body: some View {
         HStack {
             headerItem(title: "game.header.score", value: "\(score)")
@@ -49,10 +51,10 @@ struct GameHeaderView: View {
     private func headerItem(title: LocalizedStringKey, value: String) -> some View {
         VStack(spacing: 2) {
             Text(title)
-                .font(.caption2)
+                .font(typography.headerTitle)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.headline.monospacedDigit())
+                .font(typography.headerValue)
         }
     }
 }

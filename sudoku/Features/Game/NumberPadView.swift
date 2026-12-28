@@ -83,6 +83,7 @@ private struct NumberPadButton: View {
     /// **자동 복귀**하므로 해제 처리를 따로 두지 않는다.
     @GestureState private var isPressing = false
     @State private var isTouchActive = false
+    @Environment(\.gameTypography) private var typography
     @State private var touchToPressedInterval: OSSignpostIntervalState?
 
     var body: some View {
@@ -158,10 +159,15 @@ private struct NumberPadButton: View {
     /// 숫자와 남은 개수를 담은 버튼 내용. 고정된 숫자는 테두리로 강조한다.
     private var label: some View {
         VStack(spacing: 2) {
+            // iPad 가로 배치처럼 조작부 컬럼이 좁으면 큰 스타일이 버튼 폭을 넘으므로 줄여 맞춘다.
             Text(verbatim: String(number))
-                .font(.title2.weight(.semibold))
+                .font(typography.padDigit)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
             Text(verbatim: String(max(remaining, 0)))
-                .font(.caption2)
+                .font(typography.padCount)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .foregroundStyle(.secondary)
                 // UI 테스트가 입력 반영을 이 값의 변화로 확인한다.
                 .accessibilityIdentifier("remaining_\(number)")

@@ -25,6 +25,7 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 24) {
                 Spacer()
+                Spacer()
 
                 VStack(spacing: 4) {
                     Image(systemName: "trophy.fill")
@@ -112,6 +113,8 @@ struct HomeView: View {
                 .disabled(puzzleFactory == nil || viewModel.isPreparingNewGame)
                 .accessibilityIdentifier("start_game")
 
+                Spacer()
+                Spacer()
                 Spacer()
             }
             // 카드·버튼이 공유하던 가로 여백(40pt)을 요소마다 반복하지 않고 컬럼에 한 번 적용한다.

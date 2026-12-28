@@ -9,6 +9,7 @@ import SwiftUI
 struct GameView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var viewModel: GameViewModel
     private let onExit: () -> Void
     private let onStartNewGame: () -> Void
@@ -19,6 +20,21 @@ struct GameView: View {
         static let toolbarToNumberPadSpacing: CGFloat = 24
         /// 가로 모드에서 조작부(도구/숫자패드) 컬럼이 넓은 화면에서도 늘어나지 않도록 두는 상한.
         static let landscapeControlsMaxWidth: CGFloat = 320
+        /// 좌우 배치가 성립하려면 보드 옆에 최소한 이만큼의 조작부 폭이 남아야 한다.
+        /// 이보다 좁으면 조작부가 찌그러지므로 세로로 쌓는다.
+        static let sideBySideMinControlsWidth: CGFloat = 260
+        /// 세로 배치의 플레이 컬럼 폭 상한. 보드가 화면의 핵심이므로 읽기 폭(560)보다 넓게 두되,
+        /// 숫자패드·도구 버튼이 지나치게 늘어나지 않는 선에서 멈춘다.
+        static let playAreaMaxWidth: CGFloat = 760
+        /// 힌트 표면 높이. iPhone 시트 detent와 iPad popover가 같은 값을 쓴다.
+        static let hintSurfaceHeight: CGFloat = 280
+        /// 가로 배치 iPad popover 높이. 조작부 컬럼 폭에 맞춰 좁아진 만큼 세로로 늘려 문안을 담는다.
+        static let hintLandscapePopoverHeight: CGFloat = 360
+        /// 세로 배치 iPad popover 폭. 문안이 두세 줄로 읽히는 폭이다. 가로 배치에서는 보드 위로
+        /// 넘어가지 않도록 조작부 컬럼 폭(`landscapeControlsMaxWidth`)을 쓴다.
+        static let hintPopoverWidth: CGFloat = 520
+        /// 툴바 네 버튼 중 마지막(힌트) 버튼의 중앙. popover 화살표가 이 점을 가리킨다.
+        static let hintButtonAnchor = UnitPoint(x: 0.875, y: 0.5)
     }
 
     init(
@@ -53,8 +69,9 @@ struct GameView: View {
         // 그 불변은 "입력 차단이 계속 유지된다"는 외부 조건에 의존한다. 시트 중 메모 편집을
         // 허용하거나 canApplyHint에 다른 항이 추가되면 "적용" 버튼의 활성 상태가 갱신되지 않는다.
         // 시트 표시에 필요한 상태는 예외 없이 body에서 값으로 읽는다는 규칙으로 통일한다.
-        let hintSession = viewModel.hintSession
-        let canApplyHint = viewModel.canApplyHint
+        // 힌트 표면은 툴바의 popover content에서 그리므로 값은 쓰지 않고 의존성만 등록한다.
+        _ = viewModel.hintSession
+        _ = viewModel.canApplyHint
         let resultPresentation = viewModel.resultPresentation
         let hasUnsavedProgress = viewModel.hasUnsavedProgress
         return Group {
@@ -67,9 +84,15 @@ struct GameView: View {
                 )
             } else {
                 GeometryReader { proxy in
-                    let isLandscape = proxy.size.width > proxy.size.height
+                    // 좌우 배치는 종횡비가 아니라 "보드를 정사각으로 놓고 남는 가로 폭이
+                    // 조작부를 담는가"로 정한다. 정사각에 가까운 창에서는 보드가 높이에 맞춰
+                    // 커지며 가로를 거의 다 먹으므로, 남는 폭이 부족하면 조작부를 아래로 쌓는다.
+                    // 보드 변은 side-by-side에서 대략 가용 높이에 맞춰지므로 높이로 근사한다.
+                    let boardSide = proxy.size.height
+                    let remainingWidth = proxy.size.width - boardSide - Layout.gridToControlsSpacing
+                    let canPlaceSideBySide = remainingWidth >= Layout.sideBySideMinControlsWidth
                     Group {
-                        if isLandscape {
+                        if canPlaceSideBySide {
                             landscapeLayout
                         } else {
                             portraitLayout
@@ -129,32 +152,7 @@ struct GameView: View {
                 return .success
             }
         }
-        // 힌트 시트는 시스템 .sheet로 띄운다. 커스텀 오버레이는 관측된 실패가 없는 한 만들지 않는다.
-        // detent를 낮게 잡아 강조된 셀이 시트에 가려질 확률을 줄인다.
-        // 5-1단계에서 `.medium`을 뺐다 — 그 detent에서는 위 상단 정렬로도 하단 2행이 가려지고,
-        // 유일한 존재 이유("잘린 문안을 더 보려고 끌어올린다")는 시트 본문 ScrollView가 없앴다.
-        .sheet(isPresented: hintSheetBinding, onDismiss: viewModel.dismissHint) {
-            // detent와 드래그 인디케이터는 `if let` **밖의** 항상 존재하는 컨테이너에 붙인다.
-            // 안쪽에 붙이면 세션이 먼저 비워지는 프레임에서 content가 EmptyView가 되고
-            // 시트 높이 설정이 사라져 전체 화면 모달처럼 튀는 창이 생긴다.
-            Group {
-                // body에서 읽은 값을 그대로 쓴다(위 의존성 등록 주석 참조).
-                if let session = hintSession {
-                    HintBottomSheetView(
-                        resolution: session.resolution,
-                        page: session.page,
-                        canApply: canApplyHint,
-                        canGoBack: session.canGoBack,
-                        onNext: viewModel.handleHintNext,
-                        onBack: viewModel.handleHintBack,
-                        onApply: viewModel.handleHintApply,
-                        onDismiss: viewModel.dismissHint
-                    )
-                }
-            }
-            .presentationDetents([.height(280)])
-            .presentationDragIndicator(.visible)
-        }
+        .environment(\.gameTypography, GameTypography.forWidth(horizontalSizeClass))
         .onDisappear { viewModel.handleDisappear() }
         .onReceive(timer) { _ in
             guard scenePhase == .active else { return }
@@ -194,21 +192,21 @@ struct GameView: View {
         onStartNewGame()
     }
 
-    /// 힌트 시트 표시 바인딩.
+    /// 힌트 popover(iPhone에서는 시트) 표시 바인딩.
     ///
-    /// setter가 필요한 이유: `.sheet(isPresented:)`는 드래그로 닫을 때 SwiftUI가 바인딩에
+    /// setter가 필요한 이유: popover·시트는 바깥 탭이나 드래그로 닫을 때 SwiftUI가 바인딩에
     /// false를 쓴 뒤 다시 get을 읽는다. setter가 세션을 비우지 않으면 get이 계속 true를
-    /// 반환해 시트가 재표시되거나 상태가 어긋난다. onDismiss만으로는 부족하다.
+    /// 반환해 popover가 재표시되거나 상태가 어긋난다.
     ///
     /// true 쓰기는 무시한다. 시트 오픈 경로를 툴바 → `requestHint()` 하나로 유지해
     /// `canUseHint` 게이트를 우회하는 두 번째 진입 경로를 만들지 않는다.
-    /// `dismissHint()`는 멱등이므로 setter와 onDismiss가 함께 호출해도 부작용이 없다.
+    /// `dismissHint()`는 멱등이므로 닫기 버튼과 setter가 함께 호출해도 부작용이 없다.
     ///
     /// get은 캡처된 과거 값이 아니라 현재 세션을 읽는다. SwiftUI가 닫힘 트랜잭션 중에 get을
     /// 다시 읽을 때 캡처값이 `true`를 돌려주면 시트가 되살아날 수 있다. 대신 "세션이 바뀌면
     /// body가 재평가되어 이 바인딩이 새로 만들어진다"는 보장은 body에서 `hintSession`을
     /// 값으로 읽어 확보한다(body 주석 참조).
-    private var hintSheetBinding: Binding<Bool> {
+    private var hintPresentationBinding: Binding<Bool> {
         Binding(
             get: { viewModel.hintSession != nil },
             set: { isPresented in
@@ -217,10 +215,46 @@ struct GameView: View {
         )
     }
 
-    /// 게임판과 조작부 사이에는 최대 24pt를 두고, 남는 높이는 조작부 아래에서 흡수한다.
-    /// 공간이 부족하면 고정 콘텐츠보다 두 간격이 먼저 줄어들 수 있다.
+    /// 힌트 시트·popover 본문. 높이를 낮게 잡아 강조된 칸이 가려질 확률을 줄인다.
+    /// detent와 드래그 인디케이터는 `if let` **밖의** 항상 존재하는 컨테이너에 붙인다.
+    /// 안쪽에 붙이면 세션이 먼저 비워지는 프레임에서 content가 EmptyView가 되고
+    /// 시트 높이 설정이 사라져 전체 화면 모달처럼 튀는 창이 생긴다.
+    /// - Parameter popoverSize: regular 폭 popover 크기. 배치(세로·가로)마다 가릴 수 있는 공간이 달라 호출부가 정한다.
+    private func hintSurface(popoverSize: CGSize) -> some View {
+        let isRegularWidth = horizontalSizeClass == .regular
+        let typography = GameTypography.forWidth(horizontalSizeClass)
+        return Group {
+            if let session = viewModel.hintSession {
+                HintBottomSheetView(
+                    resolution: session.resolution,
+                    page: session.page,
+                    canApply: viewModel.canApplyHint,
+                    canGoBack: session.canGoBack,
+                    onNext: viewModel.handleHintNext,
+                    onBack: viewModel.handleHintBack,
+                    onApply: viewModel.handleHintApply,
+                    onDismiss: viewModel.dismissHint,
+                    typography: typography.hint
+                )
+            }
+        }
+        // popover는 내용 크기를 따르므로 regular 폭에서만 크기를 고정한다. 시트는 detent가 높이를 정한다.
+        .frame(
+            width: isRegularWidth ? popoverSize.width : nil,
+            height: isRegularWidth ? popoverSize.height : nil
+        )
+        .presentationDetents([.height(Layout.hintSurfaceHeight)])
+        .presentationDragIndicator(.visible)
+        .presentationCompactAdaptation(.sheet)
+    }
+
+    /// 게임판과 조작부 사이에는 최대 24pt를 두고, 남는 높이는 콘텐츠 위아래가 1:2로 나눈다.
+    /// 보드가 공간을 다 차지하면(작은 화면) 세 Spacer가 함께 0으로 줄고, 넓은 화면처럼 보드가
+    /// 폭 상한에 걸려 세로 여백이 남을 때만 위1:아래2 비율이 드러난다.
+    /// 간격·여백은 공간이 부족하면 고정 콘텐츠보다 먼저 줄어든다.
     private var portraitLayout: some View {
         VStack(spacing: 0) {
+            Spacer(minLength: 0)
             headerSection
             gridSection
                 .layoutPriority(1)
@@ -230,13 +264,16 @@ struct GameView: View {
                     idealHeight: Layout.gridToControlsSpacing,
                     maxHeight: Layout.gridToControlsSpacing
                 )
-            controlsSection
+            controlsSection(
+                hintPopoverSize: CGSize(width: Layout.hintPopoverWidth, height: Layout.hintSurfaceHeight)
+            )
+            Spacer(minLength: 0)
             Spacer(minLength: 0)
         }
         // 세로 모드에서 보드·헤더·조작부가 같은 폭을 공유하므로 한 컬럼으로 묶어 폭을 제한한다.
         // iPhone 폭에서는 영향이 없고, iPad처럼 넓은 화면에서만 보드가 끝까지 커지지 않고
         // 가운데로 모인다.
-        .readableContentWidth()
+        .readableContentWidth(Layout.playAreaMaxWidth)
     }
 
     private var landscapeLayout: some View {
@@ -253,7 +290,12 @@ struct GameView: View {
                     )
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    controlsSection
+                    controlsSection(
+                        hintPopoverSize: CGSize(
+                            width: Layout.landscapeControlsMaxWidth,
+                            height: Layout.hintLandscapePopoverHeight
+                        )
+                    )
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: Layout.landscapeControlsMaxWidth)
@@ -282,7 +324,7 @@ struct GameView: View {
         .padding(8)
     }
 
-    private var controlsSection: some View {
+    private func controlsSection(hintPopoverSize: CGSize) -> some View {
         VStack(spacing: 0) {
             GameToolbarView(
                 isPencilMode: viewModel.inputMode.isPencil,
@@ -297,6 +339,15 @@ struct GameView: View {
                 onTogglePencil: viewModel.handleTogglePencil,
                 onHint: viewModel.requestHint
             )
+            // 힌트는 힌트 버튼에 붙는 시스템 popover로 띄운다. regular 폭(iPad)에서는 펼칠 방향을
+            // 시스템이 남은 공간에 맞춰 고른다. 방향을 아래로 고정하면 작은 iPad에서 버튼 아래 공간이
+            // 모자라 내용이 화면 밖으로 잘린다. compact 폭(iPhone)에서는 낮은 detent의 시트로 바뀐다.
+            .popover(
+                isPresented: hintPresentationBinding,
+                attachmentAnchor: .point(Layout.hintButtonAnchor)
+            ) {
+                hintSurface(popoverSize: hintPopoverSize)
+            }
 
             Spacer(minLength: 0)
                 .frame(
