@@ -103,7 +103,7 @@ nonisolated enum PuzzleGenerator {
     /// 호출자는 `result.difficulty != 요청 난이도`인지 확인해 사용자에게 실제 등급을 표시해야 한다.
     /// 또한 `result.analysis.requiresGuessing`으로 추측 필요 여부를 확인할 수 있다.
     ///
-    /// 측정 근거는 `엔진 개선: Hard 난이도 생성.md` 및 하네스 측정(최적화 빌드)을 따른다.
+    /// 측정 근거는 당시 Hard 생성 수율 개선 PR의 하네스 측정(최적화 빌드)을 따른다.
     /// Swordfish 기법 추가로 기존에 추측으로 분류되던 다수의 Hard 후보가 논리 완결이 된다.
     ///
     /// 취소(6-3a): 진입 즉시 확인하고, attempt 루프의 매 반복 시작에서도 확인한다.

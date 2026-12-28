@@ -1,7 +1,7 @@
 // ScoreCalculatorTests.swift
 // sudokuTests
 //
-// 칸 단위 즉시 가산 점수(v3). 설계는 `.ai/requirements/6-5-cell-score.md`.
+// 칸 단위 즉시 가산 점수(v3). 설계는 `docs/architecture.md` 및 점수 모델 변경 PR.
 //
 // 이 파일이 고정하는 것:
 // 1. 칸점수 봉인 공식 — 선형 시간 감쇠 + 하한, 상한, 음수 소요시간 클램프.
