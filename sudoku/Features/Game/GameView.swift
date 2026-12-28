@@ -17,6 +17,8 @@ struct GameView: View {
     private enum Layout {
         static let gridToControlsSpacing: CGFloat = 24
         static let toolbarToNumberPadSpacing: CGFloat = 24
+        /// 가로 모드에서 조작부(도구/숫자패드) 컬럼이 넓은 화면에서도 늘어나지 않도록 두는 상한.
+        static let landscapeControlsMaxWidth: CGFloat = 320
     }
 
     init(
@@ -231,6 +233,10 @@ struct GameView: View {
             controlsSection
             Spacer(minLength: 0)
         }
+        // 세로 모드에서 보드·헤더·조작부가 같은 폭을 공유하므로 한 컬럼으로 묶어 폭을 제한한다.
+        // iPhone 폭에서는 영향이 없고, iPad처럼 넓은 화면에서만 보드가 끝까지 커지지 않고
+        // 가운데로 모인다.
+        .readableContentWidth()
     }
 
     private var landscapeLayout: some View {
@@ -250,7 +256,7 @@ struct GameView: View {
                     controlsSection
                     Spacer(minLength: 0)
                 }
-                .frame(maxWidth: 320)
+                .frame(maxWidth: Layout.landscapeControlsMaxWidth)
             }
         }
     }

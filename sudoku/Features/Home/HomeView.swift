@@ -40,7 +40,6 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .appCard()
-                .padding(.horizontal, 40)
 
                 if !viewModel.isLoadingProgress,
                     let restorableProgress = viewModel.restorableProgress
@@ -69,7 +68,6 @@ struct HomeView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
-                    .padding(.horizontal, 40)
                     .accessibilityLabel(
                         Text(
                             "home.continue.a11y \(restorableProgress.requestedDifficulty.presentation.title) \(ElapsedTimeFormatter.string(seconds: restorableProgress.elapsedSeconds))"
@@ -86,7 +84,6 @@ struct HomeView: View {
                         Button("common.retry", action: viewModel.refresh)
                     }
                     .font(.footnote)
-                    .padding(.horizontal, 40)
                     .accessibilityIdentifier("home_progress_load_error")
                 }
 
@@ -100,7 +97,6 @@ struct HomeView: View {
                         }
                     }
                     .font(.footnote)
-                    .padding(.horizontal, 40)
                 }
 
                 Button {
@@ -113,12 +109,17 @@ struct HomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
-                .padding(.horizontal, 40)
                 .disabled(puzzleFactory == nil || viewModel.isPreparingNewGame)
                 .accessibilityIdentifier("start_game")
 
                 Spacer()
             }
+            // 카드·버튼이 공유하던 가로 여백(40pt)을 요소마다 반복하지 않고 컬럼에 한 번 적용한다.
+            // readableContentWidth가 넓은 화면에서 컬럼을 가운데로 모으므로 iPad에서 버튼이
+            // 끝까지 늘어나지 않는다.
+            .padding(.horizontal, 40)
+            .readableContentWidth()
+            .frame(maxWidth: .infinity)
             .containerRelativeFrame(.vertical, alignment: .center)
         }
         .scrollBounceBehavior(.basedOnSize)

@@ -170,6 +170,9 @@ struct SettingsView: View {
             .padding(.horizontal, AppStyle.screenPadding)
             .padding(.top, 20)
             .padding(.bottom, 32)
+            // 넓은 화면에서 설정 카드가 끝까지 늘어나지 않고 읽기 폭 컬럼으로 가운데 모인다.
+            .readableContentWidth()
+            .frame(maxWidth: .infinity)
         }
         .background(AppPalette.background.ignoresSafeArea())
         .accessibilityIdentifier("settings_screen")
