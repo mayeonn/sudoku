@@ -71,7 +71,7 @@ struct GameToolbarView: View {
             )
 
             GameToolButton(
-                label: Text("game.tool.hint \(max(hintCount, 0))"),
+                label: Text(String(localized: "game.tool.hint \(max(hintCount, 0))")),
                 systemImage: "bolt",
                 identifier: "tool_hint",
                 isActive: false,

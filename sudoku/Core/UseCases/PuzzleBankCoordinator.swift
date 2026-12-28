@@ -27,7 +27,8 @@ final class PuzzleBankCoordinator {
         container: ModelContainer,
         refillOperation: (@Sendable () async -> Void)? = nil
     ) {
-        // 진행·기록이 쓰는 환경 ModelContext와 분리해 bank rollback의 영향을 격리한다.
+        // `container`는 PuzzleBank 전용 store다. coordinator가 소유한 context 하나로 import·serve·
+        // refill의 저장과 rollback 경계를 직렬화한다.
         let context = ModelContext(container)
         let repository = SwiftDataPuzzleBankRepository(context: context)
         self.context = context

@@ -1,4 +1,3 @@
-import SwiftData
 import SwiftUI
 
 struct MainTabView: View {
@@ -59,8 +58,5 @@ private enum AppTab: Hashable {
     )
     .environment(AppSession())
     .environment(AppSettings.transient())
-    .modelContainer(
-        for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
-        inMemory: true
-    )
+    .localGameStores(.preview())
 }

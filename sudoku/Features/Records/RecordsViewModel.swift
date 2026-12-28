@@ -16,14 +16,14 @@ final class RecordsViewModel {
 
     private(set) var loadState: LoadState = .loading
     @ObservationIgnored private let notificationCenter: NotificationCenter
-    @ObservationIgnored private var repository: (any GameRecordRepository)?
+    @ObservationIgnored private var repository: (any LocalGameRecordStore)?
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
 
     init(notificationCenter: NotificationCenter = .default) {
         self.notificationCenter = notificationCenter
     }
 
-    func start(repository: any GameRecordRepository) {
+    func start(repository: any LocalGameRecordStore) {
         self.repository = repository
         if cancellables.isEmpty {
             for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {

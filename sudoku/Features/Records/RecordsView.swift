@@ -1,11 +1,10 @@
 // RecordsView.swift
 // sudoku
 
-import SwiftData
 import SwiftUI
 
 struct RecordsView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(LocalGameStores.self) private var localStores
     @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel = RecordsViewModel()
     @State private var selectedDifficulty = Difficulty.easy
@@ -66,14 +65,11 @@ struct RecordsView: View {
     }
 
     private func start() {
-        viewModel.start(repository: SwiftDataGameRecordRepository(context: modelContext))
+        viewModel.start(repository: localStores.makeRecordStore())
     }
 }
 
 #Preview("기록") {
     RecordsView()
-        .modelContainer(
-            for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
-            inMemory: true
-        )
+        .localGameStores(.preview())
 }

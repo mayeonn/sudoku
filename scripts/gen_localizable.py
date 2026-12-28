@@ -85,6 +85,7 @@ SIMPLE["settings.title"] = {"en": "Settings", "ko": "설정", "ja": "設定"}
 SIMPLE["settings.section.display"] = {"en": "Display", "ko": "화면", "ja": "表示"}
 SIMPLE["settings.section.game"] = {"en": "Game", "ko": "게임", "ja": "ゲーム"}
 SIMPLE["settings.section.feedback"] = {"en": "Feedback", "ko": "피드백", "ja": "フィードバック"}
+SIMPLE["settings.section.information"] = {"en": "Information", "ko": "정보", "ja": "情報"}
 SIMPLE["settings.theme"] = {"en": "Theme", "ko": "테마", "ja": "テーマ"}
 SIMPLE["settings.theme.system"] = {"en": "System", "ko": "시스템", "ja": "システム"}
 SIMPLE["settings.theme.light"] = {"en": "Light", "ko": "라이트", "ja": "ライト"}
@@ -113,6 +114,9 @@ SIMPLE["settings.haptic.subtitle"] = {
     "ko": "동작과 실수에 진동으로 반응합니다.",
     "ja": "操作やミスの際に振動します。",
 }
+SIMPLE["settings.support"] = {"en": "Support", "ko": "고객 지원", "ja": "サポート"}
+SIMPLE["settings.privacyPolicy"] = {"en": "Privacy Policy", "ko": "개인정보 처리방침", "ja": "プライバシーポリシー"}
+SIMPLE["settings.appVersion"] = {"en": "App Version", "ko": "앱 버전", "ja": "アプリバージョン"}
 SIMPLE["settings.discardProgress.title"] = {"en": "Discard current game?", "ko": "현재 게임을 버릴까요?", "ja": "現在のゲームを破棄しますか？"}
 SIMPLE["settings.discardProgress.message"] = {
     "en": "Changing the mistake limit will discard your current game.",
@@ -143,6 +147,26 @@ SIMPLE["game.result.saveError"] = {
     "en": "Couldn't save the game result. Please try again.",
     "ko": "게임 결과를 저장하지 못했습니다. 다시 시도해 주세요.",
     "ja": "ゲーム結果を保存できませんでした。もう一度お試しください。",
+}
+SIMPLE["game.save.warning"] = {
+    "en": "Couldn't save your progress. Check your available storage.",
+    "ko": "진행을 저장하지 못했습니다. 저장 공간을 확인해 주세요.",
+    "ja": "進行状況を保存できませんでした。空き容量を確認してください。",
+}
+SIMPLE["game.exitSaveFailed.title"] = {
+    "en": "Couldn't Save Progress",
+    "ko": "진행을 저장하지 못했습니다",
+    "ja": "進行状況を保存できませんでした",
+}
+SIMPLE["game.exitSaveFailed.message"] = {
+    "en": "If you close now, progress since your last save will be lost.",
+    "ko": "지금 닫으면 마지막으로 저장된 이후의 진행이 사라집니다.",
+    "ja": "今閉じると、最後に保存した後の進行状況が失われます。",
+}
+SIMPLE["game.exitSaveFailed.discard"] = {
+    "en": "Close Without Saving",
+    "ko": "저장하지 않고 닫기",
+    "ja": "保存せずに閉じる",
 }
 
 # --- Game result screen ---
@@ -177,6 +201,18 @@ SIMPLE["bank.error.setupFailed"] = {
     "en": "Couldn't set up the puzzles. Please try again.",
     "ko": "퍼즐을 준비하지 못했습니다. 다시 시도해 주세요.",
     "ja": "パズルを準備できませんでした。もう一度お試しください。",
+}
+
+# --- Storage ---
+SIMPLE["storage.userData.unavailable.title"] = {
+    "en": "Can't Open Saved Data",
+    "ko": "저장된 데이터를 열 수 없습니다",
+    "ja": "保存データを開けません",
+}
+SIMPLE["storage.userData.unavailable.message"] = {
+    "en": "Your games and records haven't been deleted. Free up storage on your iPhone or restart the app, then try again.",
+    "ko": "진행 중인 게임과 기록은 삭제되지 않았습니다. iPhone 저장 공간을 확보하거나 앱을 다시 실행한 뒤 다시 시도해 주세요.",
+    "ja": "ゲームの進行状況と記録は削除されていません。iPhoneの空き容量を確保するか、アプリを再起動してからもう一度お試しください。",
 }
 
 # --- Records ---

@@ -21,9 +21,7 @@ final class GameViewModel {
         enum Kind: Equatable {
             case invalidAction
             /// 오답. `penalty`는 이번 오답으로 깎인 점수(양수). View가 경고 햅틱 + "−N" 팝업으로
-            /// 소비한다. 오답 카운트는 즉시 오답 모드(`errorMode == .immediate`)에서만 증가하므로
-            /// 이 이벤트도 그 모드에서만 발행된다 — manual 판에서는 오답이 점수를 깎지 않고
-            /// 이 이벤트도 나오지 않는다(오답 노출이 설정을 무력화하지 않는 경계가 자연히 성립).
+            /// 소비한다. v1은 모든 판에서 오답을 즉시 판정한다.
             case incorrectEntry(penalty: Int)
             case mistakeLimitReached(penalty: Int)
             /// 정답 칸 확정으로 점수를 봉인했다. `points`는 이번 입력으로 더해진 칸점수 합.
@@ -63,8 +61,8 @@ final class GameViewModel {
     private(set) var gameplayFeedback = GameplayFeedbackEvent()
     /// 힌트를 열 수 없었음을 알리는 틱. 보드가 꽉 차 공개할 빈 칸조차 없을 때
     /// (`unavailable`) 증가한다. 이 경로는 힌트를 소모하지 않으므로 툴바 버튼이 계속
-    /// 활성인데 시트도 강조도 없어 버튼이 고장난 것처럼 보인다. 이 틱은 아이콘 애니메이션만
-    /// 구동하고, 햅틱은 gameplayFeedback 채널로 발행한다.
+    /// 활성인데 시트도 강조도 없다. View는 이 틱으로 아이콘 애니메이션과 힌트가 차감되지
+    /// 않았음을 알리는 중립 토스트를 함께 구동하고, 햅틱은 gameplayFeedback 채널로 발행한다.
     ///
     /// 경합 폐기(해석 중 플레이어 입력으로 결과를 버린 경우)에서는 울리지 않는다 —
     /// 그 경로는 플레이어 자신의 입력이 원인이고 그 입력이 이미 피드백을 주므로,
@@ -78,6 +76,11 @@ final class GameViewModel {
     private(set) var headerViewState = GameHeaderViewState.empty
     private(set) var resultPresentation: GameResultPresentation?
     private(set) var terminalExitErrorMessage: String?
+    /// 진행 중인 판의 마지막 명시적 저장(`saveProgress`)이 실패해 디스크의 진행이 화면보다 뒤처졌는지.
+    /// 입력 중 보조 저장(stage)의 실패는 다음 명시적 저장이 덮으므로 이 값을 바꾸지 않는다.
+    private(set) var hasUnsavedProgress = false
+    /// 사용자가 게임을 닫으려 했지만 명시적 저장이 실패해 확인이 필요한지.
+    private(set) var isExitSaveFailurePresented = false
     @ObservationIgnored private var requiresTerminalRetryBeforeExit = false
     private(set) var hintSession: HintSession? {
         didSet { synchronizePresentation() }
@@ -91,24 +94,21 @@ final class GameViewModel {
         didSet { synchronizePresentation() }
     }
     private var isNewDrag = false
-    private let progressRepository: any GameProgressRepository
-    private let recordRepository: any GameRecordRepository
-    private let userID: String?
+    private let progressStore: any LocalGameProgressStore
+    private let recordStore: any LocalGameRecordStore
     private let numberHighlightEnabled: Bool
     private let clock: @Sendable () -> Date
 
     init(
         initialState: GameState,
-        progressRepository: any GameProgressRepository,
-        recordRepository: any GameRecordRepository,
-        userID: String? = nil,
+        progressStore: any LocalGameProgressStore,
+        recordStore: any LocalGameRecordStore,
         numberHighlightEnabled: Bool = true,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         state = Self.normalizedInitialState(initialState)
-        self.progressRepository = progressRepository
-        self.recordRepository = recordRepository
-        self.userID = userID
+        self.progressStore = progressStore
+        self.recordStore = recordStore
         self.numberHighlightEnabled = numberHighlightEnabled
         self.clock = clock
         synchronizePresentation()
@@ -135,8 +135,8 @@ final class GameViewModel {
     /// 숫자패드에 표시할 "남은 개수". **보드에 놓인 개수** 기준이다(정답 여부를 보지 않는다).
     ///
     /// 정답 기준으로 바꾸지 않는 이유: 오답을 놓았을 때 이 숫자가 줄지 않으면 플레이어는
-    /// 즉시 "그 입력이 틀렸다"를 알게 된다. 즉시 오답 모드를 꺼 둔 판(`errorMode == .manual`)은
-    /// 오답을 표시하지 않기로 한 설정이므로 그 노출이 설정을 무력화한다.
+    /// 즉시 "그 입력이 틀렸다"를 알게 된다. 오답 표시는 오답 칸 강조와 오답 피드백이 단독으로
+    /// 소유하며, 남은 개수가 그 신호를 중복하거나 앞지르지 않게 한다.
     ///
     /// **입력 가능 여부는 이 값으로 판단하지 않는다** — `completedNumbers`가 그 책임을 갖는다.
     /// 두 개념을 한 값에서 파생시켰던 것이 버그의 원인이었다(오답 2개로 표시 개수가 0이 되어
@@ -338,7 +338,7 @@ final class GameViewModel {
             // 그만큼 줄어든다. 재입력하면 그 시점 경과초로 다시 봉인되므로 파밍 이득이 없다.
             state.cellScores[index] = nil
         }
-        state.errorIndices = recalculatedErrors(for: state)
+        state.errorIndices = Self.recalculatedErrors(for: state)
         self.state = state
         stageProgress()
     }
@@ -410,12 +410,8 @@ final class GameViewModel {
     }
 
     /// "적용" 버튼을 누를 수 있는지.
-    /// 후보 제거 기법은 플레이어가 적어둔 메모에서 지울 것이 있을 때만 적용할 수 있다.
-    /// pencilMarks에 의존하는 파생값이므로 중간 표시 타입을 만들지 않고 계산 프로퍼티로 둔다.
-    /// 5-2: 후보 제거 기법도 **항상 적용 가능**하다. 메모가 비어 있으면 적용 시 그 칸의 유효
-    /// 후보를 먼저 깔고 지운다(객관적 사실을 드러내는 것이지 플레이어 추론을 대신하지 않는다).
-    /// 유효 후보 집합이 비어 있을 수는 없으므로(제거 대상 칸은 정의상 그 값을 후보로 가졌다)
-    /// elimination 경로는 조건 없이 true다.
+    /// 후보 제거 기법도 항상 적용 가능하다. 메모가 비어 있으면 적용 시 그 칸의 유효 후보를
+    /// 먼저 채우고 제거한다. 제거 대상 칸은 정의상 제거 값이 후보이므로 조건 없이 true다.
     var canApplyHint: Bool {
         guard let session = hintSession, isPlayable else { return false }
         switch session.resolution {
@@ -435,14 +431,11 @@ final class GameViewModel {
         hintSession?.resolution.candidatePreview ?? [:]
     }
 
-    /// "적용". 기법 종류에 따라 하는 일이 다르다(REQUIREMENTS 05절 미결 항목 결론).
+    /// "적용". 기법 종류에 따라 하는 일이 다르다.
     /// - 값을 채우는 기법(Naked/Hidden Single)과 정답 공개: 해당 칸에 확정 숫자를 입력한다.
-    /// - 후보만 제거하는 기법: 값을 채우지 않고 플레이어의 메모에서 지정 후보만 지운다.
-    ///   없는 메모를 새로 만들지 않는다 — 힌트가 플레이어의 메모 전략을 대신 세우지 않는다는 뜻이다.
-    /// 두 적용 경로 모두 "실제로 보드가 바뀌었는지"를 반환하고, 바뀌지 않았으면 시트를
-    /// **닫지 않는다.** 힌트는 시트가 열리는 순간 이미 소모됐으므로(결론 E), 적용이 조용히
-    /// 아무것도 하지 않은 채 시트까지 닫히면 플레이어는 무료 힌트 1개를 잃고 근거 화면도
-    /// 잃는다. 시트가 남아 있으면 최소한 다시 읽고 직접 입력할 수 있다.
+    /// - 후보 제거 기법: 메모가 비어 있는 대상 칸은 현재 유효 후보를 먼저 채우고, 모든 대상
+    ///   칸에서 지정 후보를 제거한다. 메모 채움과 제거는 하나의 BoardEdit로 되돌린다.
+    /// 두 적용 경로 모두 실제로 보드가 바뀌었을 때만 시트를 닫는다.
     func handleHintApply() {
         guard let session = hintSession, canApplyHint else { return }
         let applied: Bool
@@ -480,7 +473,7 @@ final class GameViewModel {
         // 해석 중 보드가 바뀌면(플레이어 입력·undo) 결과를 폐기하고 힌트를 소모하지 않는다.
         guard state.values == requestedValues else { return }
         // 공개할 빈 칸조차 없으면 보여줄 것이 없으므로 소모하지 않는다.
-        // 무반응으로 끝나지 않도록 틱만 올린다(위 hintUnavailableTick 주석 참조).
+        // 아이콘·중립 토스트·햅틱을 구동하도록 틱과 의미 피드백을 발행한다.
         guard resolution != .unavailable else {
             hintUnavailableTick += 1
             emitGameplayFeedback(.invalidAction)
@@ -558,12 +551,44 @@ final class GameViewModel {
         state.elapsedSeconds += 1
         self.state = state
         if state.elapsedSeconds.isMultiple(of: 10) {
-            stageProgress()
+            // 명시적 저장이 실패한 상태면 10초마다 명시적 저장을 다시 시도한다. 입력 경로에서는
+            // 재시도하지 않아 저장 실패가 Long Press 판정 지연으로 번지지 않게 한다.
+            if hasUnsavedProgress {
+                saveProgress()
+            } else {
+                stageProgress()
+            }
         }
     }
 
+    /// scene이 background·inactive로 전환될 때의 명시적 저장. 이 시점에는 안내를 띄울 수 없으므로
+    /// 실패는 `hasUnsavedProgress`로 남기고 다시 활성화될 때 재시도한다.
     func pauseTimerAndSave() {
         saveProgress()
+    }
+
+    /// scene이 다시 active가 되면 이전 명시적 저장 실패를 재시도한다. 여전히 실패하면 화면에 안내가 남는다.
+    func handleSceneActivated() {
+        guard hasUnsavedProgress else { return }
+        saveProgress()
+    }
+
+    /// 사용자가 게임 닫기를 요청했다. 진행 중인 판은 닫기 전에 명시적으로 저장하고, 실패하면 확인을
+    /// 요청한다. 종료된 판은 terminal checkpoint와 홈 복구 경로가 내구성을 소유하므로 바로 닫는다.
+    /// - Returns: 지금 닫아도 되면 true.
+    func prepareForUserExit() -> Bool {
+        guard isPlayable else { return true }
+        if saveProgress() {
+            isExitSaveFailurePresented = false
+            return true
+        }
+        isExitSaveFailurePresented = true
+        return false
+    }
+
+    /// 저장 실패 확인을 닫는다. "저장하지 않고 닫기"를 고른 경우에도 마지막 성공 저장 지점은 남는다.
+    func dismissExitSaveFailure() {
+        isExitSaveFailurePresented = false
     }
 
     /// 결과 화면을 닫기 전에 최초 terminal checkpoint 실패만 한 번 더 시도한다.
@@ -687,7 +712,7 @@ final class GameViewModel {
                         state.cellScores[index] = points
                         sealedPoints += points
                     }
-                } else if state.errorMode == .immediate, oldValue != number {
+                } else if oldValue != number {
                     state.mistakeCount += 1
                     if let limit = state.mistakeLimit, state.mistakeCount >= limit {
                         state.mistakeCount = limit
@@ -708,7 +733,7 @@ final class GameViewModel {
             } else if sealedPoints > 0 {
                 feedbackKind = .scoreGain(points: sealedPoints)
             }
-            state.errorIndices = state.errorMode == .immediate ? recalculatedErrors(for: state) : []
+            state.errorIndices = Self.recalculatedErrors(for: state)
             if !state.isFailed, isCompleted(state) {
                 state.markCompleted(at: clock())
             } else if !state.isFailed, state.fixedMode.fixedNumber == number, isNumberCompleted(number, in: state) {
@@ -740,9 +765,8 @@ final class GameViewModel {
         }
     }
 
-    private func recalculatedErrors(for state: GameState) -> Set<Int> {
-        guard state.errorMode == .immediate else { return [] }
-        return Set(
+    private static func recalculatedErrors(for state: GameState) -> Set<Int> {
+        Set(
             (0..<81).filter {
                 guard let value = state.values[$0] else { return false }
                 return !state.isGiven[$0] && value != state.solutionBoard[$0]
@@ -804,19 +828,38 @@ final class GameViewModel {
         }
     }
 
-    /// 입력 콜백에서는 ModelContext까지만 갱신한다. SwiftData의 동기 context.save()를 매 탭마다
-    /// 실행하면 메인 run loop가 막혀 다음 Long Press의 0.3초 판정 타이머가 늦어지고, 사용자가
-    /// 충분히 눌렀는데도 Tap으로 오인될 수 있다. 명시적 디스크 flush는 scene 전환·화면 이탈과
-    /// 최초/종료 저장 경계에서만 수행하며, 그 사이에는 ModelContext autosave가 보조한다.
+    /// 입력 콜백은 로컬 store의 stage 경로만 사용한다. 구현체는 빠른 입력을 합치고 비싼 작업이
+    /// 메인 run loop와 경쟁해 Long Press의 0.3초 판정을 늦추지 않게 한다. 명시적 내구화는 scene
+    /// 전환·화면 이탈과 최초/종료 저장 경계에서 `saveProgress`로 수행한다.
     private func stageProgress() {
         guard !state.isCompleted, !state.isFailed else { return }
-        try? progressRepository.stageProgress(state)
+        try? progressStore.stageProgress(state)
     }
 
-    private func saveProgress() {
-        guard !state.isCompleted, !state.isFailed else { return }
-        try? progressRepository.saveProgress(state)
+    /// 진행 중인 판의 명시적 내구화. 실패를 버리지 않고 `hasUnsavedProgress`로 남겨 재시도·안내
+    /// 경로가 관찰하게 한다.
+    /// - Returns: 저장했거나 저장할 진행이 없으면(종료된 판) true.
+    @discardableResult
+    private func saveProgress() -> Bool {
+        guard !state.isCompleted, !state.isFailed else {
+            // 종료된 판의 내구성은 terminal checkpoint(`requiresTerminalRetryBeforeExit`)가 소유한다.
+            hasUnsavedProgress = false
+            return true
+        }
+        do {
+            try progressStore.saveProgress(state)
+            hasUnsavedProgress = false
+            return true
+        } catch {
+            if !hasUnsavedProgress {
+                Self.persistenceLogger.error("Explicit progress save failed: \(String(describing: error))")
+            }
+            hasUnsavedProgress = true
+            return false
+        }
     }
+
+    private static let persistenceLogger = Logger(subsystem: "com.mayeonn.sudoku", category: "Persistence")
 
     private func recordCompletionIfNeeded() {
         finalizeTerminalGameIfNeeded()
@@ -830,13 +873,12 @@ final class GameViewModel {
     /// 점수 계산·기록 플래그·삭제 실패 재시도 순서는 UseCase가 단독으로 소유한다.
     private func finalizeTerminalGameIfNeeded() {
         guard state.isCompleted || state.isFailed else { return }
+        // 종료 뒤의 내구성은 terminal checkpoint가 소유한다. 진행 중 판의 저장 실패 안내는 내린다.
+        hasUnsavedProgress = false
         let result = FinalizeTerminalGameUseCase(
-            progressRepository: progressRepository,
-            recordRepository: recordRepository
-        ).executeReportingStatus(
-            state: state,
-            userID: userID
-        )
+            progressStore: progressStore,
+            recordStore: recordStore
+        ).executeReportingStatus(state: state)
         requiresTerminalRetryBeforeExit = result.requiresRetryBeforeExit
         self.state = result.state
     }
@@ -893,8 +935,8 @@ final class GameViewModel {
         // 인메모리 공급자(테스트, 미래의 다른 복원 경로)에 대한 **입력 계약** 가드로 살아 있다.
         // 즉 지키는 대상이 "디스크 잔류물"에서 "인메모리 입력"으로 바뀌었다.
         normalized.hintHighlight = .empty
-        // mistakeLimit과 errorMode는 모두 판 시작 시점에 동결된다. 복원 당시의 앱 설정으로
-        // 어느 한쪽이라도 다시 계산하면 같은 판의 규칙이 재시작 전후로 달라진다.
+        // mistakeLimit은 판 시작 시점에 동결된다. 복원 당시의 앱 설정으로 다시 계산하면 같은
+        // 판의 규칙이 재시작 전후로 달라진다.
         if !normalized.isCompleted,
             let limit = normalized.mistakeLimit,
             normalized.mistakeCount >= limit
@@ -902,19 +944,9 @@ final class GameViewModel {
             normalized.mistakeCount = limit
             normalized.isFailed = true
         }
-        // errorMode는 판에 동결된 값이므로(GameState 소유, 6-3b) 설정이 바뀌었다고 여기서
-        // 되돌린 상태의 errorMode를 현재 설정으로 덮지 않는다. errorIndices 재계산만
-        // **동결된 state.errorMode 기준**으로 다시 한다 — 이전에는 ViewModel의 별도 errorMode를
-        // 기준으로 재계산했으나, 그 소유가 사라졌으므로 state 자신의 값을 쓴다.
-        if normalized.errorMode == .immediate {
-            normalized.errorIndices = Set(
-                (0..<81).filter {
-                    guard let value = normalized.values[$0] else { return false }
-                    return !normalized.isGiven[$0] && value != normalized.solutionBoard[$0]
-                })
-        } else {
-            normalized.errorIndices = []
-        }
+        // v1은 모든 판에서 오답을 즉시 판정한다. errorIndices는 보드 값에서 파생되는 값이므로
+        // 입력 경로와 같은 정의로 다시 계산한다.
+        normalized.errorIndices = recalculatedErrors(for: normalized)
         return normalized
     }
 }

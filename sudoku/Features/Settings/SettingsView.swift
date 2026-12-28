@@ -1,10 +1,9 @@
 // sudoku
 
-import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(LocalGameStores.self) private var localStores
     @Environment(AppSettings.self) private var settings
     @State private var viewModel = SettingsViewModel()
 
@@ -121,6 +120,52 @@ struct SettingsView: View {
                         !wasEnabled && isEnabled
                     }
                 }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionTitle("settings.section.information")
+
+                    VStack(spacing: 0) {
+                        informationLink(
+                            systemImage: "questionmark.circle.fill",
+                            title: "settings.support",
+                            destination: Self.supportURL,
+                            accessibilityIdentifier: "settings_support_link"
+                        )
+
+                        Divider()
+                            .padding(.leading, 58)
+                            .padding(.trailing, AppStyle.screenPadding)
+
+                        informationLink(
+                            systemImage: "hand.raised.fill",
+                            title: "settings.privacyPolicy",
+                            destination: Self.privacyPolicyURL,
+                            accessibilityIdentifier: "settings_privacy_policy_link"
+                        )
+
+                        Divider()
+                            .padding(.leading, 58)
+                            .padding(.trailing, AppStyle.screenPadding)
+
+                        HStack(spacing: 12) {
+                            SettingsRowLabel(
+                                systemImage: "info.circle.fill",
+                                title: "settings.appVersion"
+                            )
+
+                            Spacer(minLength: 12)
+
+                            Text(appVersion)
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, AppStyle.screenPadding)
+                        .padding(.vertical, 12)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("settings_app_version")
+                    }
+                    .appCard(padding: 0)
+                }
             }
             .padding(.horizontal, AppStyle.screenPadding)
             .padding(.top, 20)
@@ -139,7 +184,7 @@ struct SettingsView: View {
                         viewModel.confirmErrorLimitChange(
                             to: requestedValue,
                             settings: settings,
-                            progressRepository: progressRepository
+                            progressStore: progressStore
                         )
                     },
                     secondaryButton: .cancel(Text("common.cancel"), action: viewModel.dismissAlert)
@@ -161,7 +206,7 @@ struct SettingsView: View {
                 viewModel.requestErrorLimitChange(
                     to: requestedValue,
                     settings: settings,
-                    progressRepository: progressRepository
+                    progressStore: progressStore
                 )
             }
         )
@@ -178,8 +223,17 @@ struct SettingsView: View {
         )
     }
 
-    private var progressRepository: SwiftDataGameProgressRepository {
-        SwiftDataGameProgressRepository(context: modelContext)
+    private var progressStore: any LocalGameProgressStore {
+        localStores.makeProgressStore()
+    }
+
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "–"
+        guard let build = info?["CFBundleVersion"] as? String, !build.isEmpty else {
+            return version
+        }
+        return "\(version) (\(build))"
     }
 
     private func sectionTitle(_ title: LocalizedStringKey) -> some View {
@@ -187,11 +241,47 @@ struct SettingsView: View {
             .font(AppTypography.sectionTitle)
     }
 
+    private func informationLink(
+        systemImage: String,
+        title: LocalizedStringKey,
+        destination: URL,
+        accessibilityIdentifier: String
+    ) -> some View {
+        Link(destination: destination) {
+            HStack(spacing: 12) {
+                SettingsRowLabel(systemImage: systemImage, title: title)
+
+                Spacer(minLength: 12)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, AppStyle.screenPadding)
+        .padding(.vertical, 12)
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+
     /// 언어는 iOS가 소유한다(10-4 (C) 결정). 앱은 자체 언어 상태를 두지 않고,
     /// iOS 설정의 앱별 언어 화면으로 보내 사용자가 거기서 바꾸게 한다.
     private func openSystemSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
+    }
+
+    private static let supportURL = externalURL("https://mayeonnsudoku-support.vercel.app/")
+    private static let privacyPolicyURL = externalURL("https://mayeonnsudoku-support.vercel.app/privacy")
+
+    /// 출시 정보 URL은 앱에 내장된 구성 값이다. 잘못된 값이면 링크를 조용히 숨기지 않고 개발 단계에서 실패시킨다.
+    private static func externalURL(_ value: String) -> URL {
+        guard let url = URL(string: value), url.scheme == "https", url.host != nil else {
+            preconditionFailure("Invalid external HTTPS URL: \(value)")
+        }
+        return url
     }
 }
 
@@ -229,4 +319,5 @@ private struct SettingsRowLabel: View {
         SettingsView()
     }
     .environment(AppSettings.transient())
+    .localGameStores(.preview())
 }

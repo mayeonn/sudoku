@@ -21,10 +21,9 @@ struct GameView: View {
 
     init(
         initialState: GameState,
-        progressRepository: any GameProgressRepository,
-        recordRepository: any GameRecordRepository,
+        progressStore: any LocalGameProgressStore,
+        recordStore: any LocalGameRecordStore,
         numberHighlightEnabled: Bool,
-        userID: String? = nil,
         onExit: @escaping () -> Void = {},
         onStartNewGame: @escaping () -> Void = {}
     ) {
@@ -33,9 +32,8 @@ struct GameView: View {
         _viewModel = State(
             initialValue: GameViewModel(
                 initialState: initialState,
-                progressRepository: progressRepository,
-                recordRepository: recordRepository,
-                userID: userID,
+                progressStore: progressStore,
+                recordStore: recordStore,
                 numberHighlightEnabled: numberHighlightEnabled
             )
         )
@@ -56,6 +54,7 @@ struct GameView: View {
         let hintSession = viewModel.hintSession
         let canApplyHint = viewModel.canApplyHint
         let resultPresentation = viewModel.resultPresentation
+        let hasUnsavedProgress = viewModel.hasUnsavedProgress
         return Group {
             if let resultPresentation {
                 GameResultView(
@@ -89,7 +88,31 @@ struct GameView: View {
                             .padding(.top, 44)
                     }
                 }
+                // 명시적 저장 실패 안내. 보드를 가리지 않도록 overlay가 아니라 상단 inset으로 둔다.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if hasUnsavedProgress {
+                        UnsavedProgressBanner()
+                    }
+                }
             }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("common.close", systemImage: "xmark", action: handleUserExit)
+                    .accessibilityIdentifier("dismiss_game")
+            }
+        }
+        .alert("game.exitSaveFailed.title", isPresented: exitSaveFailureBinding) {
+            Button("common.retry") {
+                // alert가 닫힌 뒤 재시도한다. 다시 실패하면 같은 확인이 새로 표시된다.
+                Task { @MainActor in handleUserExit() }
+            }
+            Button("game.exitSaveFailed.discard", role: .destructive) {
+                viewModel.dismissExitSaveFailure()
+                onExit()
+            }
+        } message: {
+            Text("game.exitSaveFailed.message")
         }
         .background(AppPalette.background.ignoresSafeArea())
         // ViewModel은 의미 이벤트만 발행하고, 플랫폼 피드백 종류와 사용자 설정은 View가 소유한다.
@@ -136,10 +159,27 @@ struct GameView: View {
             viewModel.tick()
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase != .active {
+            if newPhase == .active {
+                viewModel.handleSceneActivated()
+            } else {
                 viewModel.pauseTimerAndSave()
             }
         }
+    }
+
+    /// 닫기 버튼. 진행 중인 판은 명시적 저장에 성공했을 때만 바로 닫고, 실패하면 확인을 띄운다.
+    private func handleUserExit() {
+        guard viewModel.prepareForUserExit() else { return }
+        onExit()
+    }
+
+    private var exitSaveFailureBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.isExitSaveFailurePresented },
+            set: { isPresented in
+                if !isPresented { viewModel.dismissExitSaveFailure() }
+            }
+        )
     }
 
     private func handleResultExit() {
@@ -289,18 +329,18 @@ private struct GameHeaderSection: View {
 
 #if DEBUG
     #Preview("게임") {
-        let repository = GamePreviewRepository()
+        let repository = GamePreviewStore()
         GameView(
             initialState: .preview,
-            progressRepository: repository,
-            recordRepository: repository,
+            progressStore: repository,
+            recordStore: repository,
             numberHighlightEnabled: true
         )
         .environment(AppSettings.transient())
     }
 
     @MainActor
-    private final class GamePreviewRepository: GameProgressRepository, GameRecordRepository {
+    private final class GamePreviewStore: LocalGameProgressStore, LocalGameRecordStore {
         func loadProgresses() throws -> RestoredGameProgresses {
             RestoredGameProgresses(active: nil, terminal: [])
         }

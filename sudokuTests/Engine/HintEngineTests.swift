@@ -356,8 +356,7 @@ struct HintEngineTests {
     /// 아무것도 공개하지 않고 `unavailable`을 반환한다 — 미소모다.
     ///
     /// 폴백으로 그 칸을 공개하지 않는 이유: 적용하면 같은 행/열/박스에 같은 숫자가 두 개
-    /// 놓이고, 즉시 오답 모드가 꺼진 판에서는 오답 칸이 표시조차 되지 않아
-    /// "힌트가 표시 없이 규칙 위반을 만들고 무료 힌트를 소모했다"가 된다.
+    /// 놓여 "힌트가 규칙 위반을 만들고 무료 힌트를 소모했다"가 된다.
     /// unavailable은 회복 가능하다(오답을 지우면 힌트가 다시 동작한다).
     @Test func revealIsUnavailableWhenEverySolutionCandidateWasErasedByAWrongValue() throws {
         let solution = solvedValues()

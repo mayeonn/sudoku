@@ -23,12 +23,12 @@ final class SettingsViewModel {
     func requestErrorLimitChange(
         to requestedValue: Bool,
         settings: AppSettings,
-        progressRepository: any GameProgressRepository
+        progressStore: any LocalGameProgressStore
     ) {
         guard requestedValue != settings.errorLimitEnabled else { return }
 
         do {
-            if try progressRepository.loadProgresses().active != nil {
+            if try progressStore.loadProgresses().active != nil {
                 presentedAlert = .discardProgress(
                     requestedErrorLimitEnabled: requestedValue
                 )
@@ -45,11 +45,11 @@ final class SettingsViewModel {
     func confirmErrorLimitChange(
         to requestedValue: Bool,
         settings: AppSettings,
-        progressRepository: any GameProgressRepository
+        progressStore: any LocalGameProgressStore
     ) {
         presentedAlert = nil
         do {
-            try progressRepository.discardActiveProgresses()
+            try progressStore.discardActiveProgresses()
             settings.errorLimitEnabled = requestedValue
         } catch {
             presentedAlert = .error(

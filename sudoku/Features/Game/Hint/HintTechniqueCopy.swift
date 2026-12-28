@@ -300,7 +300,7 @@ enum HintTechniqueCopy {
 
     /// 논리 단계를 제시할 수 없는 상황을 설명한다.
     /// 오답 때문인지 추측이 필요한 퍼즐 때문인지는 구분해서 말하지 않는다 —
-    /// 구분하면 즉시 오답 모드가 꺼진 플레이어에게 오답 존재를 간접 노출한다.
+    /// 원인 진단은 힌트 문안의 책임이 아니며, 같은 reveal 결과는 같은 설명을 가져야 한다.
     static func revealPrinciple() -> String {
         String(localized: "hint.reveal.principle")
     }

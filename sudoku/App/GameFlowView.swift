@@ -1,12 +1,11 @@
 // GameFlowView.swift
 // sudoku
 
-import SwiftData
 import SwiftUI
 
 /// 탭 UI와 독립적으로 한 판을 표시하는 전체 화면 flow.
 struct GameFlowView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(LocalGameStores.self) private var localStores
     @Environment(AppSession.self) private var session
     @Environment(AppSettings.self) private var settings
     let activeGame: AppSession.ActiveGame
@@ -15,21 +14,15 @@ struct GameFlowView: View {
         NavigationStack {
             GameView(
                 initialState: activeGame.state,
-                progressRepository: SwiftDataGameProgressRepository(context: modelContext),
-                recordRepository: SwiftDataGameRecordRepository(context: modelContext),
+                progressStore: localStores.makeProgressStore(),
+                recordStore: localStores.makeRecordStore(),
                 numberHighlightEnabled: settings.numberHighlightEnabled,
-                userID: activeGame.userID,
                 onExit: session.dismissGame,
                 onStartNewGame: session.dismissGameRequestingNewGame
             )
             .navigationTitle(activeGame.state.difficulty.presentation.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("common.close", systemImage: "xmark", action: session.dismissGame)
-                        .accessibilityIdentifier("dismiss_game")
-                }
-            }
+            // 닫기 버튼은 닫기 전 명시적 저장과 실패 확인을 소유하는 GameView가 둔다.
         }
     }
 }

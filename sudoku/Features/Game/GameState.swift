@@ -48,9 +48,6 @@ struct GameState: Equatable {
     var errorIndices: Set<Int>
     var mistakeCount: Int
     var mistakeLimit: Int?
-    /// 이 판에 동결된 오답 처리 정책(6-3b). `GameViewModel`이 별도로 소유하던 값을 옮겨왔다 —
-    /// 설정이 바뀌어도 진행 중인 판은 시작 시점 정책을 유지해야 하고, 그 정책은 판의 상태다.
-    var errorMode: GameErrorMode
     var elapsedSeconds: Int
     /// 이 판에서 실제로 소모한 힌트 수(0에서 시작하는 누적값).
     /// "남은 개수"를 저장하지 않는 이유: 무료 지급량이 바뀌거나 9단계에서 광고 보상 힌트가
@@ -82,7 +79,6 @@ struct GameState: Equatable {
         errorIndices: Set<Int> = [],
         mistakeCount: Int = 0,
         mistakeLimit: Int? = 3,
-        errorMode: GameErrorMode = .immediate,
         elapsedSeconds: Int = 0,
         hintsUsed: Int = 0,
         requiresGuessing: Bool,
@@ -114,7 +110,6 @@ struct GameState: Equatable {
         self.errorIndices = errorIndices
         self.mistakeCount = mistakeCount
         self.mistakeLimit = mistakeLimit
-        self.errorMode = errorMode
         self.elapsedSeconds = elapsedSeconds
         self.hintsUsed = hintsUsed
         self.requiresGuessing = requiresGuessing
@@ -155,8 +150,7 @@ extension GameState {
     init(
         generatedPuzzle: PlayablePuzzle,
         requestedDifficulty: Difficulty,
-        mistakeLimit: Int?,
-        errorMode: GameErrorMode
+        mistakeLimit: Int?
     ) {
         let puzzleBoard = Board(cells: generatedPuzzle.puzzle.cells)
         self.init(
@@ -167,7 +161,6 @@ extension GameState {
             puzzleBoard: generatedPuzzle.puzzle.cells.map(\.value),
             solutionBoard: generatedPuzzle.solution.cells.map { $0.value! },
             mistakeLimit: mistakeLimit,
-            errorMode: errorMode,
             requiresGuessing: generatedPuzzle.requiresGuessing
         )
     }

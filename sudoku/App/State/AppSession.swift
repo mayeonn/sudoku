@@ -4,7 +4,6 @@ import SwiftUI
 final class AppSession {
     struct ActiveGame: Identifiable {
         let state: GameState
-        let userID: String?
 
         var id: String { state.attemptID }
     }
@@ -18,14 +17,12 @@ final class AppSession {
         let kind: Kind
     }
 
-    var isLoggedIn: Bool = false
-    var userId: String? = nil
     private(set) var activeGame: ActiveGame?
     private(set) var pendingHomeIntent: HomeIntent?
     private var deferredHomeIntentKind: HomeIntent.Kind?
 
     func presentGame(_ state: GameState) {
-        activeGame = ActiveGame(state: state, userID: userId)
+        activeGame = ActiveGame(state: state)
     }
 
     func dismissGame() {

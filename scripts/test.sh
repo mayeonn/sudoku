@@ -130,6 +130,9 @@ echo "==> timeout: ${TEST_TIMEOUT_SECONDS}s"
 echo "==> localization catalog"
 python3 "$ROOT_DIR/scripts/gen_localizable.py" --check
 
+echo "==> architecture boundaries"
+python3 "$ROOT_DIR/scripts/check_architecture.py"
+
 if [[ "$MODE" == "build" ]]; then
   run_with_timeout xcodebuild \
     "${common_args[@]}" \
@@ -139,6 +142,11 @@ if [[ "$MODE" == "build" ]]; then
 fi
 
 DESTINATION="$(select_destination)"
+# UI 테스트는 시뮬레이터 clone 병렬 실행을 끈다. 병렬 실행은 실행마다 원본 시뮬레이터를
+# 여러 개 복제·부팅하는데, 2026-10-08 측정에서 이 준비 단계만 약 9분이 걸려 900초 상한을
+# 소진했다(테스트 자체는 약 5분). 선택한 시뮬레이터 하나를 직접 부팅해 재사용하면 준비 비용이
+# 실행당 한 번의 부팅으로 줄고, 이후 실행에서는 이미 부팅된 기기를 그대로 쓴다.
+ui_runner_args=(-parallel-testing-enabled NO)
 echo "==> destination: $DESTINATION"
 
 case "$MODE" in
@@ -152,6 +160,7 @@ case "$MODE" in
   ui)
     run_with_timeout xcodebuild \
       "${common_args[@]}" \
+      "${ui_runner_args[@]}" \
       -destination "$DESTINATION" \
       -only-testing:"$UI_TEST_TARGET" \
       test
@@ -159,6 +168,7 @@ case "$MODE" in
   all)
     run_with_timeout xcodebuild \
       "${common_args[@]}" \
+      "${ui_runner_args[@]}" \
       -destination "$DESTINATION" \
       test
     ;;

@@ -3,30 +3,26 @@
 import Foundation
 
 struct AppSettingsSnapshot: Codable, Equatable {
-    static let currentVersion = 1
+    /// 앱의 public v1이 처음 공개한 설정 JSON 포맷. SwiftData schema 버전과는 별개다.
+    static let publicV1Version = 2
+    static let currentVersion = publicV1Version
 
     let version: Int
     let themeRaw: String?
-    let soundEnabled: Bool?
     let hapticEnabled: Bool?
-    let errorModeRaw: String?
     let errorLimitEnabled: Bool?
     let numberHighlightEnabled: Bool?
 
     init(
         version: Int = Self.currentVersion,
         themeRaw: String?,
-        soundEnabled: Bool?,
         hapticEnabled: Bool?,
-        errorModeRaw: String?,
         errorLimitEnabled: Bool?,
         numberHighlightEnabled: Bool?
     ) {
         self.version = version
         self.themeRaw = themeRaw
-        self.soundEnabled = soundEnabled
         self.hapticEnabled = hapticEnabled
-        self.errorModeRaw = errorModeRaw
         self.errorLimitEnabled = errorLimitEnabled
         self.numberHighlightEnabled = numberHighlightEnabled
     }
@@ -34,20 +30,18 @@ struct AppSettingsSnapshot: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case version
         case themeRaw
-        case soundEnabled
         case hapticEnabled
-        case errorModeRaw
         case errorLimitEnabled
         case numberHighlightEnabled
     }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = (try? container.decode(Int.self, forKey: .version)) ?? 0
+        // 모든 설정 포맷이 영구히 유지하는 계약: 최상위 `version: Int` 키. 없거나 정수가 아니면
+        // 손상으로 보고 decode를 실패시킨다. 개별 설정 값은 현재 버전 안에서 독립적으로 기본값을 쓴다.
+        version = try container.decode(Int.self, forKey: .version)
         themeRaw = try? container.decode(String.self, forKey: .themeRaw)
-        soundEnabled = try? container.decode(Bool.self, forKey: .soundEnabled)
         hapticEnabled = try? container.decode(Bool.self, forKey: .hapticEnabled)
-        errorModeRaw = try? container.decode(String.self, forKey: .errorModeRaw)
         errorLimitEnabled = try? container.decode(Bool.self, forKey: .errorLimitEnabled)
         numberHighlightEnabled = try? container.decode(Bool.self, forKey: .numberHighlightEnabled)
     }

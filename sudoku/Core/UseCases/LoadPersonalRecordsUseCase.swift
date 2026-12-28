@@ -5,7 +5,7 @@ import Foundation
 
 @MainActor
 struct LoadPersonalRecordsUseCase {
-    let repository: any GameRecordRepository
+    let repository: any LocalGameRecordStore
 
     func execute(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) throws -> PersonalRecordsSummary {
         RecordStatisticsCalculator.calculate(

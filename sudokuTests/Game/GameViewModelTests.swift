@@ -10,9 +10,9 @@ import Testing
 @MainActor
 struct GameViewModelTests {
     @Test func givenCellDoesNotChange() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 0)
         model.handleNumberTap(number: 9)
@@ -22,10 +22,10 @@ struct GameViewModelTests {
     }
 
     @Test func normalInputRemovesPeerPencilMarks() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.pencilMarks[3] = [3]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
@@ -36,11 +36,11 @@ struct GameViewModelTests {
     }
 
     @Test func gameplayMutationStagesProgressAndLifecycleBoundaryFlushes() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
             initialState: Self.state(emptyIndices: [2, 3]),
-            progressRepository: repo,
-            recordRepository: repo
+            progressStore: repo,
+            recordStore: repo
         )
 
         model.handleTap(index: 2)
@@ -56,11 +56,11 @@ struct GameViewModelTests {
     }
 
     @Test func timerRefreshesOnlyHeaderObservationBoundary() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
             initialState: Self.state(emptyIndices: [2, 3]),
-            progressRepository: repo,
-            recordRepository: repo
+            progressStore: repo,
+            recordStore: repo
         )
         let boardViewState = model.boardViewState
         let headerViewState = model.headerViewState
@@ -74,11 +74,11 @@ struct GameViewModelTests {
     }
 
     @Test func selectionWithoutFixedInputDoesNotCreateUndoEntry() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
             initialState: Self.state(emptyIndices: [2, 3]),
-            progressRepository: repo,
-            recordRepository: repo
+            progressStore: repo,
+            recordStore: repo
         )
 
         model.handleTap(index: 2)
@@ -90,9 +90,9 @@ struct GameViewModelTests {
     }
 
     @Test func pencilInputDoesNotCreateMistake() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: Set(0..<81)), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: Set(0..<81)), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleTogglePencil()
@@ -105,14 +105,14 @@ struct GameViewModelTests {
     }
 
     @Test func highlightedNumberSeparatesPlacedValuesFromMatchingPencilMarks() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.highlightedNumber = 2
         state.pencilMarks[2] = [2, 5]
         let model = GameViewModel(
             initialState: state,
-            progressRepository: repo,
-            recordRepository: repo
+            progressStore: repo,
+            recordStore: repo
         )
 
         #expect(model.pencilMarkHighlight == PencilMarkHighlight(number: 2, cellIndices: [2]))
@@ -121,14 +121,14 @@ struct GameViewModelTests {
     }
 
     @Test func disabledNumberHighlightKeepsDomainFocusButRemovesBothVisualEffects() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.highlightedNumber = 2
         state.pencilMarks[2] = [2, 5]
         let model = GameViewModel(
             initialState: state,
-            progressRepository: repo,
-            recordRepository: repo,
+            progressStore: repo,
+            recordStore: repo,
             numberHighlightEnabled: false
         )
 
@@ -139,12 +139,12 @@ struct GameViewModelTests {
 
     @Test(arguments: [4, 36, 10])
     func pencilRejectsIndependentRowColumnAndBoxPeers(peer: Int) {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81).subtracting([peer]))
         let number = state.values[peer]!
         state.inputMode = .pencil
         state.selectedIndices = [0]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleNumberTap(number: number)
         // The board, undo stack, and saves stay untouched by a rejected pencil tap, but the
@@ -166,14 +166,13 @@ struct GameViewModelTests {
         #expect(model.state.pencilMarks == state.pencilMarks)
     }
 
-    @Test(arguments: [AppSettings.ErrorMode.immediate, .manual], [false, true])
-    func wrongPlacedValueBlocksUntilErasedOrReplaced(mode: AppSettings.ErrorMode, replace: Bool) {
-        let repo = FakeGameProgressRepository()
-        var state = Self.state(emptyIndices: Set(0..<81))
-        state.errorMode = GameErrorMode.from(mode)
+    @Test(arguments: [false, true])
+    func wrongPlacedValueBlocksUntilErasedOrReplaced(replace: Bool) {
+        let repo = FakeGameProgressStore()
+        let state = Self.state(emptyIndices: Set(0..<81))
         let model = GameViewModel(
             initialState: state,
-            progressRepository: repo, recordRepository: repo
+            progressStore: repo, recordStore: repo
         )
         model.handleTap(index: 4)
         model.handleNumberTap(number: 9)  // The solution here is 5.
@@ -203,13 +202,13 @@ struct GameViewModelTests {
     }
 
     @Test func pencilPartiallyAppliesAndAllowsConflictingToggleOff() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.values[4] = 9
         state.inputMode = .pencil
         state.selectedIndices = [0, 1, 80]
         state.pencilMarks[1] = [9]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
         let before = model.state
 
         model.handleNumberTap(number: 9)
@@ -227,20 +226,20 @@ struct GameViewModelTests {
         #expect(!model.canUndo)
         #expect(model.rejectedPencilInput.tick == 1)
 
-        let restored = GameViewModel(initialState: model.state, progressRepository: repo, recordRepository: repo)
+        let restored = GameViewModel(initialState: model.state, progressStore: repo, recordStore: repo)
         #expect(restored.rejectedPencilInput.tick == 0)
         #expect(restored.rejectedPencilInput.indices.isEmpty)
     }
 
     @Test func entirelyRejectedNumberTapPreservesUndoAndBoardButKeepsModeTransition() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.values[4] = 9
         state.inputMode = .pencil
         state.selectedIndices = [0, 1]
         state.fixedMode = .active(number: 2)
         state.highlightedNumber = 2
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
         let original = model.state
         model.handleNumberTap(number: 2)
         let before = model.state
@@ -265,14 +264,14 @@ struct GameViewModelTests {
     }
 
     @Test func tappingSameNumberDismissesFixedModeEvenWhenAllCellsBlocked() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.values[4] = 9
         state.inputMode = .pencil
         state.selectedIndices = [0, 1]
         state.fixedMode = .active(number: 9)
         state.highlightedNumber = 9
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         // Cells 0 and 1 are row peers of cell 4 (value 9), so candidate 9 is fully blocked.
         model.handleNumberTap(number: 9)
@@ -289,11 +288,11 @@ struct GameViewModelTests {
 
     @Test(arguments: [false, true])
     func fixedPencilInputRejectsWithoutChangingSelection(drag: Bool) {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.values[4] = 9
         state.inputMode = .pencil
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
         model.handleNumberLongPress(number: 9)
         let before = model.state
         let saves = repo.savedStates.count
@@ -325,13 +324,13 @@ struct GameViewModelTests {
     }
 
     @Test func conflictingPencilToggleOffDoesNotEmitRejection() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.values[4] = 9
         state.pencilMarks[0] = [9]
         state.selectedIndices = [0]
         state.inputMode = .pencil
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         #expect(model.rejectedPencilInput.tick == 0)
         model.handleNumberTap(number: 9)
@@ -347,11 +346,11 @@ struct GameViewModelTests {
     // selected in a single drag can both receive the same candidate, because neither holds a
     // placed value to block the other. This is by design, not a bug to "fix".
     @Test func peerEmptyCellsInOneSelectionBothAcceptSameCandidate() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.inputMode = .pencil
         state.selectedIndices = [0, 1]  // Same row, peers of each other.
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleNumberTap(number: 9)
 
@@ -362,9 +361,9 @@ struct GameViewModelTests {
     }
 
     @Test func wrongInputIncrementsOnlyWhenCellNewlyBecomesWrong() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -375,9 +374,9 @@ struct GameViewModelTests {
     }
 
     @Test func changingWrongValueToDifferentWrongValueIncrementsMistake() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -389,10 +388,10 @@ struct GameViewModelTests {
     }
 
     @Test func mistakeLimitFailsGameAndBlocksFurtherInput() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.mistakeLimit = 2
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -408,12 +407,12 @@ struct GameViewModelTests {
     }
 
     @Test func multiSelectionWrongInputStopsAtMistakeLimit() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3, 4])
         state.selectedIndices = [2, 3, 4]
         state.mistakeLimit = 3
         state.mistakeCount = 2
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleNumberTap(number: 9)
 
@@ -425,7 +424,7 @@ struct GameViewModelTests {
     }
 
     @Test func fixedModeAdvancesWhenPinnedNumberIsCompleted() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let twoIndices = Self.indices(for: 2)
         let threeIndex = Self.indices(for: 3)[0]
         let target = twoIndices[0]
@@ -435,7 +434,7 @@ struct GameViewModelTests {
         }
         state.fixedMode = .active(number: 2)
         state.highlightedNumber = 2
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: target)
 
@@ -445,7 +444,7 @@ struct GameViewModelTests {
     }
 
     @Test func fixedModeWrapsFromNineToOneWhenCompleted() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let nineIndices = Self.indices(for: 9)
         let oneIndex = Self.indices(for: 1)[0]
         let target = nineIndices[0]
@@ -454,7 +453,7 @@ struct GameViewModelTests {
             state.values[index] = 9
         }
         state.fixedMode = .active(number: 9)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: target)
 
@@ -464,7 +463,7 @@ struct GameViewModelTests {
     }
 
     @Test func fixedModeSkipsAlreadyCompletedNumbers() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let threeIndices = Self.indices(for: 3)
         let fiveIndex = Self.indices(for: 5)[0]
         let target = threeIndices[0]
@@ -473,7 +472,7 @@ struct GameViewModelTests {
             state.values[index] = 3
         }
         state.fixedMode = .active(number: 3)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: target)
 
@@ -486,10 +485,9 @@ struct GameViewModelTests {
     /// **숫자패드도 비활성화되지 않는다.**
     ///
     /// 비활성화 기준을 표시 개수에서 분리한 이유가 이 케이스다. 정답 칸이 하나 비어 있는데
-    /// 입력이 막히면 그 칸을 채울 방법이 없다 — 오답을 지워야 풀리지만 어느 칸이 오답인지
-    /// 모른다(즉시 오답 모드가 꺼져 있으면 표시조차 없다).
+    /// 숫자패드를 막으면, 오답이 표시되더라도 아직 완성되지 않은 숫자를 입력할 수 없게 된다.
     @Test func wrongValueFillingDisplayedCountDoesNotAdvanceOrDisableNumber() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let twoIndices = Self.indices(for: 2)
         let missingCorrectTwo = twoIndices[0]
         let wrongTwoIndex = Self.indices(for: 3)[0]
@@ -498,7 +496,7 @@ struct GameViewModelTests {
             state.values[index] = 2
         }
         state.fixedMode = .active(number: 2)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: wrongTwoIndex)
 
@@ -520,7 +518,7 @@ struct GameViewModelTests {
     /// 실기 보고 재현: 오답 2개가 섞여 총 10개가 놓인 상태(정답 8 + 오답 2)에서
     /// 남은 정답 칸 1개에 11번째 입력이 가능해야 한다.
     @Test func eightCorrectPlusTwoWrongStillAllowsTheLastCorrectCell() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let fiveIndices = Self.indices(for: 5)
         let lastCorrect = fiveIndices[0]
         // 5의 정답이 아닌 칸 두 곳(오답 5를 놓을 자리).
@@ -534,7 +532,7 @@ struct GameViewModelTests {
         for index in wrongCells {
             state.values[index] = 5
         }
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         // 놓인 개수는 10개다.
         #expect(model.values.filter { $0 == 5 }.count == 10)
@@ -554,7 +552,7 @@ struct GameViewModelTests {
     /// 정답 칸을 지우면 완성이 풀려 다시 입력할 수 있어야 한다.
     /// 별도 상태 없이 `isNumberCompleted` 파생값이라 자동으로 성립한다는 것을 고정한다.
     @Test func erasingCorrectCellReenablesCompletedNumber() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let twoIndices = Self.indices(for: 2)
         let target = twoIndices[0]
         // 2와 무관한 칸을 하나 더 비워 둔다. 2를 완성해도 판이 끝나지 않게 해야
@@ -564,7 +562,7 @@ struct GameViewModelTests {
         for index in twoIndices.dropFirst() {
             state.values[index] = 2
         }
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: target)
         model.handleNumberTap(number: 2)
@@ -581,9 +579,9 @@ struct GameViewModelTests {
 
     /// 완성 집합은 빈 칸이 있는 숫자만 제외한다(픽스처는 빈 칸 외 전부 정답으로 채워져 있다).
     @Test func completedNumbersExcludesOnlyNumbersWithEmptyCorrectCells() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let state = Self.state(emptyIndices: [2, 3])
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         let incomplete = Set([state.solutionBoard[2], state.solutionBoard[3]])
         for number in 1...9 {
@@ -597,7 +595,7 @@ struct GameViewModelTests {
     /// 선택 포커스가 남아 있었다.** `.selected`는 우선순위가 가장 높은 강조(오답 제외)라
     /// 이미 끝난 숫자를 계속 가리켰다. `handleNumberLongPress`와 같은 규칙으로 통일했다.
     @Test func fixedModeAdvanceClearsSelectionFocus() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let twoIndices = Self.indices(for: 2)
         let threeIndex = Self.indices(for: 3)[0]
         let target = twoIndices[0]
@@ -607,7 +605,7 @@ struct GameViewModelTests {
         }
         state.fixedMode = .active(number: 2)
         state.highlightedNumber = 2
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: target)
 
@@ -623,7 +621,7 @@ struct GameViewModelTests {
     /// 전환이 **일어나지 않는** 경우에는 선택이 유지된다.
     /// 선택을 비우는 것이 "고정 숫자가 바뀔 때"에 묶여 있음을 고정한다.
     @Test func fixedModeKeepsSelectionWhenNumberIsNotCompleted() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let twoIndices = Self.indices(for: 2)
         let target = twoIndices[0]
         // 정답 칸 두 개를 비워 두면 하나를 채워도 완성되지 않는다.
@@ -632,7 +630,7 @@ struct GameViewModelTests {
             state.values[index] = 2
         }
         state.fixedMode = .active(number: 2)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: target)
 
@@ -642,10 +640,10 @@ struct GameViewModelTests {
     }
 
     @Test func undoRestoresValuesPencilsAndErrors() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.pencilMarks[3] = [4]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -661,10 +659,10 @@ struct GameViewModelTests {
     }
 
     @Test func undoDoesNotRollBackMistakeCountOrLetPlayerBypassMistakeLimit() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3, 4])
         state.mistakeLimit = 2
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)  // 오답 1
@@ -679,9 +677,9 @@ struct GameViewModelTests {
     }
 
     @Test func undoDoesNotRollBackElapsedTime() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2, 3]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2, 3]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -731,12 +729,12 @@ struct GameViewModelTests {
     }
 
     @Test func undoAfterNumberTapRestoresPreActionModeAndHighlight() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [2]
         state.highlightedNumber = 4
         state.fixedMode = .active(number: 4)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleNumberTap(number: 3)
         model.handleUndo()
@@ -748,12 +746,12 @@ struct GameViewModelTests {
     }
 
     @Test func undoAfterFixedModeCellTapRestoresPreActionSelection() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [3]
         state.highlightedNumber = 3
         state.fixedMode = .active(number: 3)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleUndo()
@@ -765,12 +763,12 @@ struct GameViewModelTests {
     }
 
     @Test func undoAfterFixedModeDragRestoresPreActionSelection() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3, 4])
         state.selectedIndices = [4]
         state.highlightedNumber = 3
         state.fixedMode = .active(number: 3)
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleDragBegin()
         model.handleDragSelect(index: 2)
@@ -783,9 +781,9 @@ struct GameViewModelTests {
     }
 
     @Test func eraseClearsValueAndError() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -797,13 +795,13 @@ struct GameViewModelTests {
     }
 
     @Test func failedGameIgnoresGameplayInteractions() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [2]
         state.highlightedNumber = 3
         state.fixedMode = .active(number: 3)
         state.isFailed = true
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 3)
         model.handleDragBegin()
@@ -819,10 +817,10 @@ struct GameViewModelTests {
 
     /// 6-1단계: 완료 시 **계산된 점수**가 기록된다. 이전에는 `score: 0`이 하드코딩돼 있었다.
     @Test func completionRecordsCalculatedScore() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2])
         state.elapsedSeconds = 600
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: state.solutionBoard[2])
@@ -839,13 +837,13 @@ struct GameViewModelTests {
     /// 오답이 있으면 기록되는 점수가 더 낮다. 점수 입력이 실제로 연결됐는지를 행동으로 확인한다.
     @Test func recordedScoreReflectsMistakes() {
         func recordScore(mistakes: Int) -> Int {
-            let repo = FakeGameProgressRepository()
+            let repo = FakeGameProgressStore()
             var state = Self.state(emptyIndices: [2])
             state.elapsedSeconds = 600
             state.mistakeCount = mistakes
             state.mistakeLimit = nil  // 오답 수를 직접 세팅하므로 제한으로 실패하지 않게 둔다
             let model = GameViewModel(
-                initialState: state, progressRepository: repo, recordRepository: repo)
+                initialState: state, progressStore: repo, recordStore: repo)
             model.handleTap(index: 2)
             model.handleNumberTap(number: state.solutionBoard[2])
             return repo.recordedScores.last ?? -1
@@ -855,9 +853,9 @@ struct GameViewModelTests {
     }
 
     @Test func completionDeletesProgressAndRecordsGameOnce() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
@@ -868,8 +866,8 @@ struct GameViewModelTests {
         #expect(repo.recordedStates.count == 1)
     }
 
-    @Test func restoredStatePreservesFrozenErrorSettings() {
-        let repo = FakeGameProgressRepository()
+    @Test func restoredStatePreservesFrozenMistakeLimit() {
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
         state.errorIndices = [2]
@@ -877,16 +875,14 @@ struct GameViewModelTests {
 
         let model = GameViewModel(
             initialState: state,
-            progressRepository: repo, recordRepository: repo
+            progressStore: repo, recordStore: repo
         )
-
-        #expect(model.state.errorMode == .immediate)
         #expect(model.state.errorIndices == [2])
         #expect(model.state.mistakeLimit == 3)
     }
 
     @Test func restoredStateRecalculatesImmediateErrors() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
         state.errorIndices = []
@@ -894,7 +890,7 @@ struct GameViewModelTests {
 
         let model = GameViewModel(
             initialState: state,
-            progressRepository: repo, recordRepository: repo
+            progressStore: repo, recordStore: repo
         )
 
         #expect(model.state.errorIndices == [2])
@@ -902,7 +898,7 @@ struct GameViewModelTests {
     }
 
     @Test func restoredStateWithDisabledMistakeLimitStaysUnlimited() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
         state.errorIndices = []
@@ -911,7 +907,7 @@ struct GameViewModelTests {
 
         let model = GameViewModel(
             initialState: state,
-            progressRepository: repo, recordRepository: repo
+            progressStore: repo, recordStore: repo
         )
 
         #expect(model.state.mistakeCount == 4)
@@ -922,9 +918,9 @@ struct GameViewModelTests {
     }
 
     @Test func modeChangesAreSaved() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTogglePencil()
         model.handleNumberLongPress(number: 7)
@@ -935,11 +931,11 @@ struct GameViewModelTests {
     }
 
     @Test func longPressFixedModeClearsSelectionFocus() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [2]
         state.highlightedNumber = 3
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleNumberLongPress(number: 7)
 
@@ -950,10 +946,10 @@ struct GameViewModelTests {
     }
 
     @Test func completionRecordFailureKeepsProgressRetryable() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         repo.recordCompletionError = TestRepositoryError.forced
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
@@ -967,7 +963,7 @@ struct GameViewModelTests {
     /// 6-1 회귀: 완료 기록 실패로 남은 터미널 진행을 홈이 정리할 때도 0점이 아니라
     /// 동일한 점수 정책을 사용해야 한다. 두 호출은 실제 게임 완료와 홈 재진입을 각각 재현한다.
     @Test func terminalCompletionRetryRecordsCalculatedScore() throws {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         repo.recordCompletionError = TestRepositoryError.forced
         var completedState = Self.state(emptyIndices: [2])
         completedState.values[2] = completedState.solutionBoard[2]
@@ -978,9 +974,9 @@ struct GameViewModelTests {
         completedState.completedAt = Date(timeIntervalSince1970: 1_000)
         completedState.elapsedSeconds = 600
         completedState.mistakeCount = 2
-        let finalizer = FinalizeTerminalGameUseCase(progressRepository: repo, recordRepository: repo)
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
 
-        let stateAfterFailure = finalizer.execute(state: completedState, userID: "user")
+        let stateAfterFailure = finalizer.execute(state: completedState)
 
         #expect(stateAfterFailure.hasRecordedCompletion == false)
         #expect(repo.savedStates.last == stateAfterFailure)
@@ -989,7 +985,7 @@ struct GameViewModelTests {
 
         repo.recordCompletionError = nil
         let restoredState = try #require(try repo.latestProgress())
-        let stateAfterRetry = finalizer.execute(state: restoredState, userID: "user")
+        let stateAfterRetry = finalizer.execute(state: restoredState)
 
         #expect(stateAfterRetry.hasRecordedCompletion == true)
         #expect(repo.recordedScores == [ScoreCalculator.score(for: restoredState)])
@@ -998,10 +994,10 @@ struct GameViewModelTests {
     }
 
     @Test func deleteFailureKeepsRecordedTerminalProgressForCleanupRetry() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         repo.deleteProgressError = TestRepositoryError.forced
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [2]), progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
@@ -1012,56 +1008,55 @@ struct GameViewModelTests {
     }
 
     @Test func deleteFailureRetryDoesNotRecordCompletionTwice() throws {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         repo.deleteProgressError = TestRepositoryError.forced
         var state = Self.state(emptyIndices: [2])
         state.values[2] = state.solutionBoard[2]
         state.isCompleted = true
         state.completedAt = Date(timeIntervalSince1970: 1_000)
-        let finalizer = FinalizeTerminalGameUseCase(progressRepository: repo, recordRepository: repo)
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
 
-        finalizer.execute(state: state, userID: "user")
+        finalizer.execute(state: state)
         let checkpoint = try #require(try repo.latestProgress())
         #expect(checkpoint.hasRecordedCompletion == true)
         #expect(repo.recordedStates.count == 1)
 
         repo.deleteProgressError = nil
-        finalizer.execute(state: checkpoint, userID: "user")
+        finalizer.execute(state: checkpoint)
 
         #expect(repo.recordedStates.count == 1)
         #expect(repo.deletedPuzzleIDs == [state.attemptID])
     }
 
     @Test func failedGameDeleteFailureRemainsRetryableWithoutCompletionRecord() throws {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         repo.deleteProgressError = TestRepositoryError.forced
         var state = Self.state(emptyIndices: [2])
         state.isFailed = true
-        let finalizer = FinalizeTerminalGameUseCase(progressRepository: repo, recordRepository: repo)
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
 
-        finalizer.execute(state: state, userID: "user")
+        finalizer.execute(state: state)
         let checkpoint = try #require(try repo.latestProgress())
         #expect(checkpoint.isFailed == true)
         #expect(repo.recordedStates.isEmpty)
 
         repo.deleteProgressError = nil
-        finalizer.execute(state: checkpoint, userID: "user")
+        finalizer.execute(state: checkpoint)
 
         #expect(repo.recordedStates.isEmpty)
         #expect(repo.deletedPuzzleIDs == [state.attemptID])
     }
 
     @Test func terminalCheckpointFailurePreventsRecordAndDelete() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         repo.saveProgressError = TestRepositoryError.forced
         var state = Self.state(emptyIndices: [2])
         state.values[2] = state.solutionBoard[2]
         state.isCompleted = true
         state.completedAt = Date(timeIntervalSince1970: 1_000)
 
-        let returned = FinalizeTerminalGameUseCase(progressRepository: repo, recordRepository: repo).execute(
-            state: state,
-            userID: "user"
+        let returned = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo).execute(
+            state: state
         )
 
         #expect(returned == state)
@@ -1070,12 +1065,11 @@ struct GameViewModelTests {
     }
 
     @Test func terminalFinalizerIgnoresActiveState() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let state = Self.state(emptyIndices: [2])
 
-        let returned = FinalizeTerminalGameUseCase(progressRepository: repo, recordRepository: repo).execute(
-            state: state,
-            userID: "user"
+        let returned = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo).execute(
+            state: state
         )
 
         #expect(returned == state)
@@ -1117,15 +1111,14 @@ struct GameViewModelTests {
         snapshot.hintsUsed = -1
         #expect(snapshot.restoreState() == nil)
 
-        // 현재 포맷 버전은 6다. 알 수 없는 상위 버전은 거부한다.
+        // 알 수 없는 상위 버전은 거부한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
-        snapshot.version = 7
+        snapshot.version = GameStateSnapshot.currentVersion + 1
         #expect(snapshot.restoreState() == nil)
 
-        // 정규화를 거치지 않은 v2 인메모리 값도 거부한다. `restorableVersions = [4]`가
-        // 지키는 불변식은 "정규화를 통과하지 않은 v2 상태는 메모리에도 존재하지 않는다"다.
+        // 출시 전 개발 포맷(errorMode를 저장하던 v6 등)은 마이그레이션하지 않고 거부한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
-        snapshot.version = 2
+        snapshot.version = GameStateSnapshot.currentVersion - 1
         #expect(snapshot.restoreState() == nil)
 
         // cellScores 불변식 위반: 점수를 가진 빈 칸은 거부한다.
@@ -1154,16 +1147,17 @@ struct GameViewModelTests {
     }
 
     /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
-    @Test func snapshotEncodesCurrentVersionWithoutHintHighlightKey() throws {
+    @Test func snapshotEncodesCurrentVersionWithoutRemovedKeys() throws {
         let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
         let payload = try #require(
             try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         )
-        #expect(payload["version"] as? Int == 6)
+        #expect(payload["version"] as? Int == GameStateSnapshot.currentVersion)
         #expect(payload["hintTargetIndices"] == nil)
+        #expect(payload["errorModeRaw"] == nil)
         // 왕복이 성립한다.
         let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
-        #expect(decoded.version == 6)
+        #expect(decoded.version == GameStateSnapshot.currentVersion)
         #expect(decoded.restoreState() != nil)
     }
 
@@ -1173,7 +1167,7 @@ struct GameViewModelTests {
         var payload = try #require(
             try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
         )
-        payload["version"] = 7
+        payload["version"] = GameStateSnapshot.currentVersion + 1
 
         let decoded = try JSONDecoder().decode(
             GameStateSnapshot.self,
@@ -1181,7 +1175,7 @@ struct GameViewModelTests {
         )
 
         // 상위 버전을 현재 버전으로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
-        #expect(decoded.version == 7)
+        #expect(decoded.version == GameStateSnapshot.currentVersion + 1)
         #expect(decoded.restoreState() == nil)
     }
 
@@ -1203,12 +1197,12 @@ struct GameViewModelTests {
     }
 
     @Test func completionCapturesInjectedClockExactlyOnce() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         let completedAt = Date(timeIntervalSince1970: 12_345)
         let model = GameViewModel(
             initialState: Self.state(emptyIndices: [2]),
-            progressRepository: repo,
-            recordRepository: repo,
+            progressStore: repo,
+            recordStore: repo,
             clock: { completedAt }
         )
 
@@ -1229,15 +1223,16 @@ struct GameViewModelTests {
         #expect(snapshot.restoreState() == nil)
     }
 
-    @Test func swiftDataCompletionRecordIsIdempotentForPuzzleAndUser() throws {
+    @Test func swiftDataCompletionRecordIsIdempotentForAttempt() throws {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: PuzzleProgress.self, GameRecord.self, configurations: configuration)
-        let repository = SwiftDataGameRecordRepository(context: container.mainContext)
+        let repository = SwiftDataGameRecordStore(context: container.mainContext)
         var state = Self.state(emptyIndices: [2])
+        state.skeletonID = "skeleton-fixture"
         state.values[2] = 3
         state.isCompleted = true
         state.completedAt = Date(timeIntervalSince1970: 1_000)
-        let record = try #require(CompletedGameRecord(state: state, userID: "user", score: 0))
+        let record = try #require(CompletedGameRecord(state: state, score: 0))
 
         try repository.save(record)
         try repository.save(record)
@@ -1245,12 +1240,14 @@ struct GameViewModelTests {
         let records = try container.mainContext.fetch(FetchDescriptor<GameRecord>())
         #expect(records.count == 1)
         #expect(records.first?.id == "fixture")
+        #expect(records.first?.skeletonID == "skeleton-fixture")
+        #expect(try repository.fetchAll().first?.skeletonID == "skeleton-fixture")
     }
 
     @Test func latestProgressSkipsCleanupRowsAndReturnsOlderValidProgress() throws {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: PuzzleProgress.self, GameRecord.self, configurations: configuration)
-        let repository = SwiftDataGameProgressRepository(context: container.mainContext)
+        let repository = SwiftDataGameProgressStore(context: container.mainContext)
         let encoder = JSONEncoder()
 
         var validState = Self.state(emptyIndices: [2])
@@ -1310,10 +1307,10 @@ struct GameViewModelTests {
 
     /// 정답 칸을 확정하면 그 순간 경과초로 칸점수가 봉인되고 판 점수가 그만큼 오른다.
     @Test func correctCellSealsScoreAtPlacementTime() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.elapsedSeconds = 10
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         let before = model.score
         model.handleTap(index: 2)
@@ -1327,11 +1324,11 @@ struct GameViewModelTests {
     /// 봉인 점수가 그 순간 경과초에 의존한다(순서/경로 의존). 10초 봉인 > 100초 봉인.
     @Test func sealedScoreDependsOnPlacementTime() {
         func sealedAt(seconds: Int) -> Int {
-            let repo = FakeGameProgressRepository()
+            let repo = FakeGameProgressStore()
             var state = Self.state(emptyIndices: [2, 3])
             state.elapsedSeconds = seconds
             let model = GameViewModel(
-                initialState: state, progressRepository: repo, recordRepository: repo)
+                initialState: state, progressStore: repo, recordStore: repo)
             model.handleTap(index: 2)
             model.handleNumberTap(number: state.solutionBoard[2])
             return model.state.cellScores[2] ?? -1
@@ -1341,10 +1338,10 @@ struct GameViewModelTests {
 
     /// undo하면 봉인 점수가 보드와 함께 사라진다(판 점수 복귀).
     @Test func undoRemovesSealedScoreWithBoard() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.elapsedSeconds = 10
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         let before = model.score
         model.handleTap(index: 2)
@@ -1358,10 +1355,10 @@ struct GameViewModelTests {
 
     /// erase하면 봉인 점수가 사라지고, 재입력은 그 시점 경과초로 다시 봉인한다 — 파밍 이득 없음.
     @Test func eraseThenReenterIsNotFarmableAndRebasesScore() {
-        let repo = FakeGameProgressRepository()
+        let repo = FakeGameProgressStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.elapsedSeconds = 10
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: state.solutionBoard[2])
@@ -1414,7 +1411,7 @@ struct GameViewModelTests {
 }
 
 @MainActor
-private final class FakeGameProgressRepository: GameProgressRepository, GameRecordRepository {
+private final class FakeGameProgressStore: LocalGameProgressStore, LocalGameRecordStore {
     var savedStates: [GameState] = []
     var deletedPuzzleIDs: [String] = []
     var recordedStates: [CompletedGameRecord] = []

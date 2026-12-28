@@ -26,9 +26,7 @@ final class GameInputUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app = XCUIApplication()
-        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
-        app.launchEnvironment["SUDOKU_UI_TEST_MISTAKE_LIMIT_DISABLED"] = "1"
+        app = XCUIApplication.sudokuUITestApp(mistakeLimitDisabled: true)
         app.launch()
 
         // 홈 → 게임 화면 진입.
@@ -57,7 +55,7 @@ final class GameInputUITests: XCTestCase {
     func testGameIsPresentedOutsideTabsAndDismissRestoresHome() {
         XCTAssertFalse(app.tabBars.firstMatch.isHittable, "게임 중 탭바가 상호작용 가능하다")
         XCTAssertTrue(
-            app.navigationBars["Easy"].waitForExistence(timeout: 5),
+            app.navigationBars["쉬움"].waitForExistence(timeout: 5),
             "게임 앱바에 실제 난이도가 표시되지 않았다"
         )
 
