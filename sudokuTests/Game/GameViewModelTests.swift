@@ -4,6 +4,7 @@
 import Foundation
 import SwiftData
 import Testing
+
 @testable import sudoku
 
 @MainActor
@@ -85,7 +86,7 @@ struct GameViewModelTests {
             errorMode: mode
         )
         model.handleTap(index: 4)
-        model.handleNumberTap(number: 9) // The solution here is 5.
+        model.handleNumberTap(number: 9)  // The solution here is 5.
         model.handleTogglePencil()
         model.handleTap(index: 0)
         let before = model.state
@@ -259,7 +260,7 @@ struct GameViewModelTests {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.inputMode = .pencil
-        state.selectedIndices = [0, 1] // Same row, peers of each other.
+        state.selectedIndices = [0, 1]  // Same row, peers of each other.
         let model = GameViewModel(restoredState: state, repository: repo)
 
         model.handleNumberTap(number: 9)
@@ -423,8 +424,80 @@ struct GameViewModelTests {
 
         #expect(model.state?.values[2] == nil)
         #expect(model.state?.pencilMarks[3] == [4])
-        #expect(model.state?.mistakeCount == 0)
+        // undo는 보드를 되돌리지만 판 단위 누적값은 되돌리지 않는다. 이전 구현은 undo 스냅샷이
+        // mistakeCount 증가보다 먼저 쌓여 오답 수가 0으로 돌아갔고, 그 결과 오답 제한을
+        // undo로 무한히 우회할 수 있었다. 이 테스트가 그 우회를 고정하고 있었으므로 값을 고쳤다.
+        #expect(model.state?.mistakeCount == 1)
         #expect(model.state?.errorIndices.isEmpty == true)
+    }
+
+    @Test func undoDoesNotRollBackMistakeCountOrLetPlayerBypassMistakeLimit() {
+        let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: [2, 3, 4])
+        state.mistakeLimit = 2
+        let model = GameViewModel(restoredState: state, repository: repo)
+
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: 4)  // 오답 1
+        model.handleUndo()
+        #expect(model.state?.mistakeCount == 1)
+        #expect(model.state?.values[2] == nil)
+
+        model.handleTap(index: 3)
+        model.handleNumberTap(number: 5)  // 오답 2 → 제한 도달
+        #expect(model.state?.mistakeCount == 2)
+        #expect(model.state?.isFailed == true)
+    }
+
+    @Test func undoDoesNotRollBackElapsedTime() {
+        let repo = FakeGameProgressRepository()
+        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2, 3]), repository: repo)
+
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: 4)
+        model.tick()
+        model.tick()
+        model.handleUndo()
+
+        #expect(model.state?.elapsedSeconds == 2)
+    }
+
+    @Test func boardEditRestoresOnlyReversibleFields() {
+        var state = Self.state(emptyIndices: [2, 3])
+        state.selectedIndices = [2]
+        state.highlightedNumber = 7
+        state.inputMode = .pencil
+        state.pencilMarks[3] = [5]
+        let edit = BoardEdit(state: state)
+
+        // 되돌림 대상이 아닌 누적값·종료 상태를 모두 바꾼 뒤 apply한다.
+        var mutated = state
+        mutated.values[2] = 9
+        mutated.selectedIndices = [80]
+        mutated.pencilMarks[3] = []
+        mutated.inputMode = .normal
+        mutated.mistakeCount = 3
+        mutated.elapsedSeconds = 99
+        mutated.hintsUsed = 1
+        mutated.hintHighlight = HintHighlight(targetIndices: [40], evidenceIndices: [41])
+        mutated.isCompleted = true
+        mutated.isFailed = true
+        mutated.hasRecordedCompletion = true
+        edit.apply(to: &mutated)
+
+        // 되돌림 대상은 복원된다.
+        #expect(mutated.values[2] == nil)
+        #expect(mutated.selectedIndices == [2])
+        #expect(mutated.pencilMarks[3] == [5])
+        #expect(mutated.inputMode == .pencil)
+        // 누적값·종료 상태는 BoardEdit에 존재하지 않으므로 타입 경계에서 보존된다.
+        #expect(mutated.mistakeCount == 3)
+        #expect(mutated.elapsedSeconds == 99)
+        #expect(mutated.hintsUsed == 1)
+        #expect(mutated.hintHighlight == HintHighlight(targetIndices: [40], evidenceIndices: [41]))
+        #expect(mutated.isCompleted)
+        #expect(mutated.isFailed)
+        #expect(mutated.hasRecordedCompletion)
     }
 
     @Test func undoAfterNumberTapRestoresPreActionModeAndHighlight() {
@@ -745,8 +818,117 @@ struct GameViewModelTests {
         #expect(snapshot.restoreState() == nil)
 
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        snapshot.hintsUsed = -1
+        #expect(snapshot.restoreState() == nil)
+
+        // 현재 포맷 버전은 3이다. 알 수 없는 상위 버전은 거부한다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        snapshot.version = 4
+        #expect(snapshot.restoreState() == nil)
+
+        // 정규화를 거치지 않은 v2 인메모리 값도 거부한다. `restorableVersions = [3]`이
+        // 지키는 불변식은 "정규화를 통과하지 않은 v2 상태는 메모리에도 존재하지 않는다"다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
         snapshot.version = 2
         #expect(snapshot.restoreState() == nil)
+    }
+
+    /// **v2 → v3 정규화(5-1단계).** 디스크에 남아 있는 실제 데이터는 전부 `hintTargetIndices`
+    /// 키를 포함한 v2 payload다. v3에서 그 키를 포맷에서 제거했으므로, 남아 있는 키를 관대하게
+    /// 무시하고 정상 복원되는지를 원시 JSON으로 고정한다. 이 경로가 깨지면
+    /// `GameProgressRepository.latestProgress()`가 진행 중 퍼즐 행을 삭제한다.
+    ///
+    /// 산문("KeyedDecodingContainer는 대응 프로퍼티가 없는 키를 무시한다")에 의존하지 않고
+    /// 실제 payload로 확인한다. 5단계의 v1 정규화 테스트와 같은 방식이다.
+    @Test func snapshotIgnoresLegacyHintHighlightKeyAndNormalizesToV3() throws {
+        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
+        var payload = try #require(
+            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
+        )
+        // v2 디스크 데이터를 재현한다: 버전 2 + 제거된 키가 남아 있음(범위 밖 값 포함).
+        payload["version"] = 2
+        payload["hintTargetIndices"] = [2, 81, -1]
+
+        let decoded = try JSONDecoder().decode(
+            GameStateSnapshot.self,
+            from: try JSONSerialization.data(withJSONObject: payload)
+        )
+
+        #expect(decoded.version == 3)
+        let restored = try #require(decoded.restoreState())
+        // 강조는 실리지 않는다. 범위 밖 값 때문에 진행이 버려지지도 않는다.
+        #expect(restored.hintHighlight.isEmpty)
+        #expect(restored.puzzleID == decoded.puzzleID)
+        #expect(restored.values[2] == nil)
+    }
+
+    /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
+    @Test func snapshotEncodesVersion3WithoutHintHighlightKey() throws {
+        let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
+        let payload = try #require(
+            try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        #expect(payload["version"] as? Int == 3)
+        #expect(payload["hintTargetIndices"] == nil)
+        // 왕복이 성립한다.
+        let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
+        #expect(decoded.version == 3)
+        #expect(decoded.restoreState() != nil)
+    }
+
+    @Test func snapshotMigratesLegacyRemainingHintCountToUsedCount() throws {
+        // v1은 hintCount에 "남은 무료 힌트 수"를 저장했다(기본 1).
+        var state = Self.state(emptyIndices: [2])
+        state.hintsUsed = 0
+        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: state))
+        var payload = try #require(
+            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
+        )
+        payload["hintsUsed"] = nil
+        payload["version"] = 1
+
+        // 남은 1개 = 아직 안 씀
+        payload["hintCount"] = 1
+        var migrated = try JSONDecoder().decode(
+            GameStateSnapshot.self,
+            from: try JSONSerialization.data(withJSONObject: payload)
+        )
+        // v1은 1 → 2 → 3으로 **두 홉을 이어** 적용된다. 이 단정이 그 연쇄를 값으로 확인하는
+        // 유일한 지점이다(각 홉을 따로 검증할 관측 지점이 없다).
+        #expect(migrated.version == 3)
+        #expect(migrated.hintsUsed == 0)
+        // 잔여값은 현재 지급량에서 파생되므로 `freeHintAllowance` 기준으로 단정한다.
+        // v1 해석에 쓰이는 지급량(legacyV1FreeHintAllowance = 1)은 동결 상수이고
+        // 위 hintsUsed 단정이 그 마이그레이션을 직접 고정한다.
+        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance)
+
+        // 남은 0개 = 이미 1개 씀
+        payload["hintCount"] = 0
+        migrated = try JSONDecoder().decode(
+            GameStateSnapshot.self,
+            from: try JSONSerialization.data(withJSONObject: payload)
+        )
+        #expect(migrated.version == 3)
+        #expect(migrated.hintsUsed == 1)
+        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance - 1)
+    }
+
+    @Test func snapshotPreservesUnknownFutureVersionSoItIsRejected() throws {
+        let state = Self.state(emptyIndices: [2])
+        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: state))
+        var payload = try #require(
+            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
+        )
+        payload["version"] = 4
+
+        let decoded = try JSONDecoder().decode(
+            GameStateSnapshot.self,
+            from: try JSONSerialization.data(withJSONObject: payload)
+        )
+
+        // 상위 버전을 현재 버전으로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
+        #expect(decoded.version == 4)
+        #expect(decoded.restoreState() == nil)
     }
 
     @Test func snapshotRoundTripsState() throws {

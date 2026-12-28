@@ -20,15 +20,62 @@ final class GameViewModel {
         var tick: Int = 0
     }
 
+    /// 열려 있는 힌트 세션. 메모리 전용이며 저장하지 않는다.
+    /// 시트를 닫으면 사라지고, 앱을 다시 켜면 힌트 시트는 열려 있지 않다
+    /// (`hintsUsed`만 저장되므로 소모 여부는 유지된다).
+    struct HintSession: Equatable {
+        var resolution: HintResolution
+        /// 세션 생성 시 항상 1페이지에서 시작한다. 잔여 무료 힌트가 0이면 재오픈 자체가
+        /// canUseHint에서 막히므로 이전 페이지를 보존할 필요가 없다.
+        var page: HintPage = .principle
+
+        /// 근거 페이지를 갖는지. 전이와 버튼 표시가 이 값으로 갈린다.
+        var hasEvidence: Bool { resolution.hasEvidence }
+
+        /// "다음"을 누를 수 있는지(= 다음 페이지가 존재하는지).
+        var canGoNext: Bool { page.next(hasEvidence: hasEvidence) != nil }
+
+        /// "이전"을 누를 수 있는지.
+        var canGoBack: Bool { page.previous(hasEvidence: hasEvidence) != nil }
+    }
+
     private enum InputResult {
         case ignored, changed, rejected
     }
 
     private(set) var rejectedPencilInput = RejectedPencilInput()
+    /// 힌트를 열 수 없었음을 알리는 틱. 보드가 꽉 차 공개할 빈 칸조차 없을 때
+    /// (`unavailable`) 증가한다. 이 경로는 힌트를 소모하지 않으므로 툴바 버튼이 계속
+    /// 활성인데 시트도 강조도 없어 버튼이 고장난 것처럼 보인다. rejectedPencilInput과
+    /// 같은 방식으로 GameView가 햅틱만 울려 "요청은 접수됐고 보여줄 것이 없다"를 전달한다.
+    ///
+    /// 경합 폐기(해석 중 플레이어 입력으로 결과를 버린 경우)에서는 울리지 않는다 —
+    /// 그 경로는 플레이어 자신의 입력이 원인이고 그 입력이 이미 피드백을 주므로,
+    /// 여기서 경고를 더하면 정상 입력이 거부된 것처럼 읽힌다.
+    private(set) var hintUnavailableTick = 0
     private(set) var state: GameState?
     private(set) var loadState: LoadState = .loading
+    private(set) var hintSession: HintSession?
+    private(set) var isResolvingHint = false
     @ObservationIgnored private var generationTask: Task<Void, Never>?
-    private var undoStack: [GameStateSnapshot] = []
+    /// **가장 최근에 시작된** 힌트 해석 Task. 취소된 뒤에는 nil이다.
+    ///
+    /// 보관하는 이유(생산 코드 요구): 화면 이탈 시 취소해야 한다. 보관하지 않으면
+    /// 화면을 떠난 뒤 결과가 도착해 무료 힌트가 조용히 1개 소모된다.
+    ///
+    /// non-nil이 "해석 중"을 뜻하지는 **않는다**. 정상 완료 경로는 이 참조를 비우지 않으므로
+    /// 완료된 Task가 그대로 남는다(자기 자신을 nil로 만들면, 그 사이 새 요청이 시작된 경우
+    /// 새 Task의 참조를 지워 취소·대기 대상을 잃는다). 해석 중 여부는 `isResolvingHint`가
+    /// 단독으로 소유한다. 이 프로퍼티의 의미는 "마지막 요청"이며,
+    /// 테스트는 이 의미대로 (a) 완료 대기(`await hintTask?.value`)와
+    /// (b) 게이트에 막힌 재요청이 새 Task를 만들지 않았음(참조 미교체)을 관측한다.
+    /// getter가 internal인 것은 그 관측 지점을 위한 의도적 노출이다 —
+    /// resolver 클로저를 주입해 생산 코드 표면을 늘리는 대신 읽기 전용 접근 하나로 대체했다.
+    @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
+    /// undo 스택은 GameState 전체가 아니라 되돌림 대상(BoardEdit)만 담는다.
+    /// 메모리 전용 프로퍼티이며 영속화(GameProgressRepository)는 GameStateSnapshot만 인코딩하므로
+    /// 이 타입 변경은 저장 포맷에 영향이 없다.
+    private var undoStack: [BoardEdit] = []
     private var isNewDrag = false
     private let requestedDifficulty: Difficulty
     private let repository: any GameProgressRepository
@@ -44,7 +91,9 @@ final class GameViewModel {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = { try PuzzleGenerator.generate(difficulty: $0) }
+        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
+            try PuzzleGenerator.generate(difficulty: $0)
+        }
     ) {
         self.requestedDifficulty = requestedDifficulty
         self.repository = repository
@@ -67,10 +116,17 @@ final class GameViewModel {
     var pencilMarks: [Set<Int>] { state?.pencilMarks ?? Array(repeating: [], count: 81) }
     var inputMode: InputMode { state?.inputMode ?? .normal }
     var fixedMode: FixedNumberMode { state?.fixedMode ?? .inactive }
-    var canUndo: Bool { loadState == .ready && !(state?.isCompleted ?? true) && !(state?.isFailed ?? true) && !undoStack.isEmpty }
+    /// 힌트 시트가 열려 있는 동안에는 undo도 막는다. 시트가 지목한 보드가 바뀌면
+    /// 설명과 강조가 어긋나기 때문이다.
+    var canUndo: Bool {
+        loadState == .ready && !(state?.isCompleted ?? true) && !(state?.isFailed ?? true)
+            && !undoStack.isEmpty && hintSession == nil
+    }
     var mistakeCount: Int { state?.mistakeCount ?? 0 }
     var mistakeLimit: Int? { state?.mistakeLimit }
-    var hintCount: Int { state?.hintCount ?? 0 }
+    /// 툴바 배지에 표시할 **남은** 무료 힌트 수.
+    /// GameToolbarView의 시그니처(`hintCount`)와 tool_hint 식별자를 유지하려고 이름을 그대로 둔다.
+    var hintCount: Int { state?.remainingFreeHints ?? 0 }
     var elapsedTimeText: String { Self.formatElapsedTime(state?.elapsedSeconds ?? 0) }
 
     var remainingCounts: [Int: Int] {
@@ -87,7 +143,7 @@ final class GameViewModel {
             selectedIndices: state.selectedIndices,
             relatedIndices: relatedIndices,
             sameNumberIndices: sameNumberIndices,
-            hintTargetIndices: state.hintTargetIndices,
+            hintHighlight: state.hintHighlight,
             errorIndices: state.errorIndices
         )
     }
@@ -113,7 +169,8 @@ final class GameViewModel {
                     generationTask = nil
                     return
                 }
-                state = GameState(generatedPuzzle: result, requestedDifficulty: requested, mistakeLimit: errorLimitEnabled ? 3 : nil)
+                state = GameState(
+                    generatedPuzzle: result, requestedDifficulty: requested, mistakeLimit: errorLimitEnabled ? 3 : nil)
                 loadState = .ready
                 saveProgress()
                 generationTask = nil
@@ -133,21 +190,50 @@ final class GameViewModel {
     func cancelGenerationAndSave() {
         generationTask?.cancel()
         generationTask = nil
+        // 화면을 떠나면 힌트 해석도 버린다. 취소된 Task의 결과가 도착해도
+        // finishHintResolution이 Task.isCancelled 가드에서 즉시 빠져나가므로 소모되지 않는다.
+        // generationTask와 같은 관례로 참조까지 비운다(취소는 Task 자체에 남으므로 가드는
+        // 그대로 동작한다). 비우는 근거는 "취소한 뒤에는 기다릴 요청이 없다"는 것뿐이다 —
+        // hintTask가 non-nil이라고 해서 해석 중이라는 뜻은 아니다(아래 프로퍼티 주석 참조).
+        hintTask?.cancel()
+        hintTask = nil
+        isResolvingHint = false
+        // **열려 있는 시트는 여기서 닫지 않는다** (라운드 3 리뷰 반영).
+        //
+        // 이전 구현은 여기서 dismissHint()를 호출했다. 근거는 "화면을 떠나면 세션도 끝난다"와
+        // "저장물이 '세션 없는 노란 강조'를 담지 않는다"였는데, 그 이득보다 실패 비용이 크다.
+        //
+        // - 이 함수의 호출 지점은 GameView의 `.onDisappear` 하나다. SwiftUI가 시트 표시나
+        //   일시적 teardown(탭 전환, 취소된 back 제스처 등)에서 presenter에게 onDisappear를
+        //   전달하는 조합이 있으면, 시트가 뜨는 즉시 세션이 비워져 바인딩이 false가 되고
+        //   힌트 기능은 사용자 눈에 100% 무동작(무료 힌트만 소모)이 된다. 단위 테스트는
+        //   dismissHint()를 직접 호출하므로 이 실패를 하나도 잡지 못한다.
+        // - 반대로 세션을 남겨 두는 쪽에는 대응하는 손실이 없다. hintSession은 메모리 전용이고
+        //   ViewModel은 GameView의 @State이므로 화면이 실제로 사라지면 세션도 함께 사라진다.
+        //   일시적 teardown이었다면 복귀 시 이미 소모한 힌트의 설명을 그대로 다시 보여준다.
+        // - "저장물에 세션 없는 강조가 남는다"는 조건은 백그라운드 전이
+        //   (.onChange(of: scenePhase) → pauseTimerAndSave())에 **이미** 있다. 즉 이 경로를
+        //   닫아도 불변식이 성립하지 않으므로, 유일한 실질 보증은 복원 시점의
+        //   normalizedRestoredState이고 그 정규화는 전용 테스트
+        //   (restoredStateNormalizationClearsDanglingHintHighlight)로 고정돼 있다.
+        //
+        // 해석 Task 취소와 저장은 화면 이탈의 본래 책임이므로 그대로 남긴다.
         pauseTimerAndSave()
     }
 
     func handleTap(index: Int) {
         guard isUsableIndex(index), canAcceptInteraction else { return }
-        let preActionState = state!
-        let preActionSnapshot = GameStateSnapshot(state: preActionState)
-        state!.selectedIndices = GameInputGeometry.updatedSelection(current: state!.selectedIndices, action: .tap, index: index)
+        let preActionEdit = BoardEdit(state: state!)
+        state!.selectedIndices = GameInputGeometry.updatedSelection(
+            current: state!.selectedIndices, action: .tap, index: index)
         if let fixed = state!.fixedMode.fixedNumber {
             // Intended tradeoff: when a fixed-mode pencil input is fully rejected we restore the
-            // pre-action state, which also rolls back the selection change made just above. So a
+            // pre-action board edit, which also rolls back the selection change made just above. So a
             // blocked cell is not left highlighted. If a future requirement wants "selection stays,
             // only the value input is blocked", revisit this rollback.
-            if input(number: fixed, at: [index], undoSnapshot: preActionSnapshot) == .rejected {
-                state = preActionState
+            // 롤백 대상이 BoardEdit이므로 누적값(오답 수·경과 시간·힌트 소모)은 되돌아가지 않는다.
+            if input(number: fixed, at: [index], undoEdit: preActionEdit) == .rejected {
+                rollBack(to: preActionEdit)
             }
         } else {
             state!.highlightedNumber = state!.values[index]
@@ -161,14 +247,14 @@ final class GameViewModel {
 
     func handleDragSelect(index: Int) {
         guard isUsableIndex(index), canAcceptInteraction else { return }
-        let preActionState = state!
-        let preActionSnapshot = GameStateSnapshot(state: preActionState)
+        let preActionEdit = BoardEdit(state: state!)
         let action: GameInputGeometry.SelectionAction = isNewDrag ? .dragBegin : .dragMove
         isNewDrag = false
-        state!.selectedIndices = GameInputGeometry.updatedSelection(current: state!.selectedIndices, action: action, index: index)
+        state!.selectedIndices = GameInputGeometry.updatedSelection(
+            current: state!.selectedIndices, action: action, index: index)
         if let fixed = state!.fixedMode.fixedNumber {
-            if input(number: fixed, at: [index], undoSnapshot: preActionSnapshot) == .rejected {
-                state = preActionState
+            if input(number: fixed, at: [index], undoEdit: preActionEdit) == .rejected {
+                rollBack(to: preActionEdit)
             }
         } else {
             state!.highlightedNumber = nil
@@ -177,7 +263,7 @@ final class GameViewModel {
 
     func handleNumberTap(number: Int) {
         guard isUsableNumber(number), canAcceptInteraction else { return }
-        let preActionSnapshot = GameStateSnapshot(state: state!)
+        let preActionEdit = BoardEdit(state: state!)
         // The fixed-mode transition (`afterTap`) and highlight are mode changes independent of the
         // value/candidate input. A fully rejected pencil input must not resurrect the fixed mode the
         // user just dismissed, so these transitions are kept even on `.rejected`. Since `input()`
@@ -185,7 +271,7 @@ final class GameViewModel {
         state!.fixedMode = state!.fixedMode.afterTap(number: number)
         state!.highlightedNumber = number
         if !state!.selectedIndices.isEmpty {
-            _ = input(number: number, at: state!.selectedIndices, undoSnapshot: preActionSnapshot)
+            _ = input(number: number, at: state!.selectedIndices, undoEdit: preActionEdit)
         }
     }
 
@@ -199,16 +285,28 @@ final class GameViewModel {
     }
 
     func handleUndo() {
-        guard canUndo, let snapshot = undoStack.popLast(), let restored = snapshot.restoreState() else { return }
-        state = restored
+        // BoardEdit.apply는 실패할 수 없으므로(옵셔널 반환이 없다) "검증 실패로 undo가 조용히
+        // 무동작"이 되는 경로가 없다. 되돌리는 값은 보드/선택/모드뿐이고, 오답 수·경과 시간·
+        // 힌트 소모 같은 판 단위 누적값은 BoardEdit에 존재하지 않아 그대로 유지된다.
+        guard canUndo, let edit = undoStack.popLast() else { return }
+        rollBack(to: edit)
         saveProgress()
+    }
+
+    /// BoardEdit을 현재 상태에 덮어써 되돌린다. 입력 경로에는 `state` 전체 교체가 없다.
+    private func rollBack(to edit: BoardEdit) {
+        guard var state else { return }
+        edit.apply(to: &state)
+        self.state = state
     }
 
     func handleErase() {
         guard canAcceptInteraction, var state else { return }
-        let targets = state.selectedIndices.filter { !state.isGiven[$0] && (state.values[$0] != nil || !state.pencilMarks[$0].isEmpty) }
+        let targets = state.selectedIndices.filter {
+            !state.isGiven[$0] && (state.values[$0] != nil || !state.pencilMarks[$0].isEmpty)
+        }
         guard !targets.isEmpty else { return }
-        pushUndoSnapshot()
+        pushUndoEdit()
         for index in targets {
             state.values[index] = nil
             state.pencilMarks[index] = []
@@ -225,8 +323,182 @@ final class GameViewModel {
         saveProgress()
     }
 
-    func handleHint() {
-        // Hint selection and explanation are owned by phase 5.
+    // MARK: - 힌트 (5단계)
+
+    /// 힌트를 열 수 있는지. **유일한 게이트**다.
+    /// 시트 오픈 경로를 툴바 → requestHint() 하나로 유지해 게이트 우회를 막는다.
+    var canUseHint: Bool {
+        // canAcceptInteraction이 hintSession == nil을 이미 포함한다(시트 중복 오픈 차단).
+        // 잔여 판정은 표시용 별칭(hintCount)이 아니라 state에서 직접 읽는다.
+        // 별칭의 의미가 바뀌어도(예: 9단계에서 보상 힌트 합산) 게이트가 함께 흔들리지 않는다.
+        guard let state else { return false }
+        return canAcceptInteraction && !isResolvingHint && state.remainingFreeHints > 0
+    }
+
+    /// 힌트 요청. 솔버는 nonisolated 동기 API이므로 Solver.swift의 규약대로 Task.detached로 감싼다.
+    /// 연속 탭은 `isResolvingHint`(해석 중)와 `hintSession != nil`(시트 열림)이 함께 막는다.
+    func requestHint() {
+        guard canUseHint, let state else { return }
+        isResolvingHint = true
+        // 해석 시점의 보드를 값으로 캡처한다. 결과가 돌아왔을 때 보드가 달라졌으면 폐기한다.
+        let values = state.values
+        let isGiven = state.isGiven
+        let solution = state.solutionBoard
+        hintTask = Task {
+            let resolution = await Task.detached(priority: .userInitiated) {
+                HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+            }.value
+            finishHintResolution(resolution, requestedValues: values)
+        }
+    }
+
+    /// 힌트 시트를 닫는다. 멱등이므로 SwiftUI 바인딩 setter와 onDismiss가 함께 호출해도 무해하다.
+    func dismissHint() {
+        guard hintSession != nil else { return }
+        hintSession = nil
+        state?.hintHighlight = .empty
+        saveProgress()
+    }
+
+    /// 다음 페이지로. 전이 **규칙**은 `HintPage`가 소유하고 여기서는 상태만 옮긴다.
+    /// 마지막 페이지에서는 아무 일도 하지 않는다.
+    func handleHintNext() {
+        guard let session = hintSession,
+            let next = session.page.next(hasEvidence: session.hasEvidence)
+        else { return }
+        hintSession?.page = next
+    }
+
+    /// 이전 페이지로. 첫 페이지에서는 아무 일도 하지 않는다.
+    func handleHintBack() {
+        guard let session = hintSession,
+            let previous = session.page.previous(hasEvidence: session.hasEvidence)
+        else { return }
+        hintSession?.page = previous
+    }
+
+    /// "적용" 버튼을 누를 수 있는지.
+    /// 후보 제거 기법은 플레이어가 적어둔 메모에서 지울 것이 있을 때만 적용할 수 있다.
+    /// pencilMarks에 의존하는 파생값이므로 중간 표시 타입을 만들지 않고 계산 프로퍼티로 둔다.
+    var canApplyHint: Bool {
+        guard let session = hintSession, let state, isPlayable else { return false }
+        switch session.resolution {
+        case .logical(let step):
+            if step.isPlacement { return true }
+            return step.eliminations.contains { elimination in
+                elimination.values.contains { state.pencilMarks[elimination.index].contains($0) }
+            }
+        case .reveal:
+            return true
+        case .unavailable:
+            return false
+        }
+    }
+
+    /// "적용". 기법 종류에 따라 하는 일이 다르다(REQUIREMENTS 05절 미결 항목 결론).
+    /// - 값을 채우는 기법(Naked/Hidden Single)과 정답 공개: 해당 칸에 확정 숫자를 입력한다.
+    /// - 후보만 제거하는 기법: 값을 채우지 않고 플레이어의 메모에서 지정 후보만 지운다.
+    ///   없는 메모를 새로 만들지 않는다 — 힌트가 플레이어의 메모 전략을 대신 세우지 않는다는 뜻이다.
+    /// 두 적용 경로 모두 "실제로 보드가 바뀌었는지"를 반환하고, 바뀌지 않았으면 시트를
+    /// **닫지 않는다.** 힌트는 시트가 열리는 순간 이미 소모됐으므로(결론 E), 적용이 조용히
+    /// 아무것도 하지 않은 채 시트까지 닫히면 플레이어는 무료 힌트 1개를 잃고 근거 화면도
+    /// 잃는다. 시트가 남아 있으면 최소한 다시 읽고 직접 입력할 수 있다.
+    func handleHintApply() {
+        guard let session = hintSession, canApplyHint else { return }
+        let applied: Bool
+        switch session.resolution {
+        case .logical(let step):
+            if step.isPlacement {
+                applied = applyHintPlacements(step.placements)
+            } else {
+                applied = applyHintEliminations(step.eliminations)
+            }
+        case .reveal(let reveal):
+            applied = applyHintPlacements([HintPlacement(index: reveal.index, value: reveal.value)])
+        case .unavailable:
+            applied = false
+        }
+        guard applied else { return }
+        dismissHint()
+    }
+
+    /// 해석 결과를 세션으로 승격한다. **힌트 소모는 이 함수의 마지막 단계에서만 일어난다.**
+    ///
+    /// 폐기(미소모) 조건:
+    /// - Task 취소: 화면 이탈·새 퍼즐 생성(`cancelGenerationAndSave`).
+    /// - 세션이 이미 있음: 중복 결과.
+    /// - 판이 끝남(완료·실패) 또는 아직 준비 안 됨.
+    /// - 요청 시점 보드와 현재 보드가 다름: 해석 중 플레이어 입력·undo가 있었다.
+    /// - `unavailable`: 공개할 빈 칸조차 없어 보여줄 것이 없다.
+    private func finishHintResolution(_ resolution: HintResolution, requestedValues: [Int?]) {
+        // 취소된 요청은 isResolvingHint를 건드리지 않는다. 취소 지점(cancelGenerationAndSave)이
+        // 이미 false로 내렸고, 그 뒤 새로 시작된 요청의 플래그를 여기서 지우면 안 된다.
+        guard !Task.isCancelled else { return }
+        isResolvingHint = false
+        guard var state, isPlayable, hintSession == nil else { return }
+        // 해석 중 보드가 바뀌면(플레이어 입력·undo) 결과를 폐기하고 힌트를 소모하지 않는다.
+        guard state.values == requestedValues else { return }
+        // 공개할 빈 칸조차 없으면 보여줄 것이 없으므로 소모하지 않는다.
+        // 무반응으로 끝나지 않도록 틱만 올린다(위 hintUnavailableTick 주석 참조).
+        guard resolution != .unavailable else {
+            hintUnavailableTick += 1
+            return
+        }
+
+        state.hintsUsed += 1
+        state.hintHighlight = resolution.hintHighlight
+        // 선택만 비운다. highlightedNumber는 유지한다 —
+        // CellRenderState 우선순위에서 hintTarget(4) > hintEvidence(3) > sameNumber(2)이므로
+        // 대상도 근거도 강조가 덮이지 않고,
+        // 힌트를 닫은 뒤 플레이어의 숫자 강조 문맥이 그대로 남는다.
+        // 오답 셀이 힌트 대상이면 error(5)가 계속 우선한다(3단계에서 확정한 우선순위).
+        state.selectedIndices = []
+        self.state = state
+        // 힌트는 시트가 열리는 순간 소모한다. 페이지를 끝까지 보지 않아도 정답 위치 강조가
+        // 이미 노출되므로 "적용 시점 소모"는 무료 힌트를 무제한으로 만드는 것과 같다.
+        hintSession = HintSession(resolution: resolution)
+        saveProgress()
+    }
+
+    /// - Returns: 한 칸이라도 실제로 채워졌는지.
+    ///
+    /// 현재 엔진은 빈 칸만 배치하고 아래에서 mode를 `.normal`로 강제하므로 `input()`이
+    /// `.ignored`/`.rejected`를 반환하는 경로는 없다. 그래도 결과를 버리지 않는 이유는
+    /// elimination 경로와 대칭을 맞추기 위해서다 — 한쪽만 실패를 감지하면, 엔진이 이미
+    /// 값이 있는 칸을 지목하게 바뀌는 날 이 경로만 조용한 실패(보드 그대로 + 시트 닫힘 +
+    /// 힌트 소모)가 된다.
+    private func applyHintPlacements(_ placements: [HintPlacement]) -> Bool {
+        // 여러 칸이 오는 기법이 생기면 칸마다 undo 항목이 하나씩 쌓인다(의도된 동작).
+        // 연필 모드로 켜져 있어도 힌트 적용은 확정 숫자 입력이므로 mode를 .normal로 강제한다.
+        var didChange = false
+        for placement in placements {
+            if input(number: placement.value, at: [placement.index], mode: .normal) == .changed {
+                didChange = true
+            }
+        }
+        return didChange
+    }
+
+    /// - Returns: 메모에서 한 개라도 실제로 지워졌는지.
+    private func applyHintEliminations(_ eliminations: [HintElimination]) -> Bool {
+        guard let current = state else { return false }
+        var updated = current
+        var didChange = false
+        for elimination in eliminations {
+            for value in elimination.values where updated.pencilMarks[elimination.index].contains(value) {
+                updated.pencilMarks[elimination.index].remove(value)
+                didChange = true
+            }
+        }
+        // canApplyHint가 이미 걸러내지만, 시트가 열린 사이 메모가 바뀌는 경로가 생기면
+        // 빈 undo 항목이 쌓이지 않도록 여기서도 확인한다.
+        guard didChange else { return false }
+        pushUndoEdit()
+        state = updated
+        // 저장은 하지 않는다. 이 함수의 유일한 호출자(handleHintApply)가 바로 뒤에
+        // dismissHint()를 호출하고, dismissHint()가 세션 정리·강조 비움·저장을
+        // 한 지점에서 수행한다. 여기서 저장하면 같은 행에 연속 2회 쓴다.
+        return true
     }
 
     func tick() {
@@ -245,10 +517,11 @@ final class GameViewModel {
 
     private var relatedIndices: Set<Int> {
         guard let state else { return [] }
-        return Set(state.selectedIndices.flatMap { index in
-            let (row, column) = (index / 9, index % 9)
-            return Board.peers(row: row, column: column)
-        })
+        return Set(
+            state.selectedIndices.flatMap { index in
+                let (row, column) = (index / 9, index % 9)
+                return Board.peers(row: row, column: column)
+            })
     }
 
     private var sameNumberIndices: Set<Int> {
@@ -256,17 +529,39 @@ final class GameViewModel {
         return Set((0..<81).filter { state.values[$0] == number })
     }
 
-    private var canAcceptInteraction: Bool {
+    /// 판이 살아 있는지(로드 완료 + 미완료 + 미실패).
+    /// 힌트 시트 표시 여부는 보지 않으므로, 시트가 열린 상태에서만 쓰는 판정
+    /// (canApplyHint, finishHintResolution)이 이 값을 쓴다.
+    private var isPlayable: Bool {
         guard loadState == .ready, let state else { return false }
         return !state.isCompleted && !state.isFailed
     }
 
-    private func input(number: Int, at indices: Set<Int>, undoSnapshot: GameStateSnapshot? = nil) -> InputResult {
+    /// 그리드·숫자패드·툴바 입력을 받을 수 있는지.
+    /// 힌트 시트가 열려 있는 동안에는 보드를 바꿀 수 없다 — 시트의 설명과 강조가
+    /// 지목한 보드가 그대로 유지돼야 하기 때문이다.
+    private var canAcceptInteraction: Bool {
+        isPlayable && hintSession == nil
+    }
+
+    /// 한 번의 값/후보 입력.
+    /// - Parameters:
+    ///   - undoEdit: 이 입력이 되돌려야 할 시점의 BoardEdit. nil이면 현재 상태를 쌓는다.
+    ///     탭/드래그처럼 선택 변경이 입력보다 먼저 일어나는 경로가 "선택 변경 전"을 넘긴다.
+    ///   - mode: 입력 모드 강제. nil이면 플레이어의 현재 모드(state.inputMode)를 따른다.
+    ///     힌트 적용은 연필 모드 여부와 무관하게 확정 숫자를 넣어야 하므로 .normal을 넘긴다.
+    private func input(
+        number: Int,
+        at indices: Set<Int>,
+        undoEdit: BoardEdit? = nil,
+        mode: InputMode? = nil
+    ) -> InputResult {
         guard var state, !state.isCompleted, !state.isFailed else { return .ignored }
         let targets = indices.filter { isUsableIndex($0) && !state.isGiven[$0] }
         guard !targets.isEmpty else { return .ignored }
+        let effectiveMode = mode ?? state.inputMode
 
-        if state.inputMode.isPencil {
+        if effectiveMode.isPencil {
             let editable = targets.filter { state.values[$0] == nil }
             guard !editable.isEmpty else { return .ignored }
             // Blocking is derived purely from values already placed on the board, per index,
@@ -274,12 +569,13 @@ final class GameViewModel {
             // Intended behavior: two peer empty cells selected in one drag can both receive the
             // same candidate, because neither has a placed value to block the other. This follows
             // the "only placed values block" policy and is not a bug.
-            let blocked = Set(editable.filter { index in
-                !state.pencilMarks[index].contains(number)
-                    && Board.peers(row: index / 9, column: index % 9).contains {
-                        state.values[$0] == number
-                    }
-            })
+            let blocked = Set(
+                editable.filter { index in
+                    !state.pencilMarks[index].contains(number)
+                        && Board.peers(row: index / 9, column: index % 9).contains {
+                            state.values[$0] == number
+                        }
+                })
             if !blocked.isEmpty {
                 rejectedPencilInput = RejectedPencilInput(
                     indices: blocked,
@@ -288,7 +584,7 @@ final class GameViewModel {
             }
             let changing = editable.subtracting(blocked)
             guard !changing.isEmpty else { return .rejected }
-            pushUndoSnapshot(undoSnapshot)
+            pushUndoEdit(undoEdit)
             for index in changing {
                 if state.pencilMarks[index].contains(number) {
                     state.pencilMarks[index].remove(number)
@@ -299,7 +595,7 @@ final class GameViewModel {
         } else {
             let changing = targets.filter { state.values[$0] != number || !state.pencilMarks[$0].isEmpty }
             guard !changing.isEmpty else { return .ignored }
-            pushUndoSnapshot(undoSnapshot)
+            pushUndoEdit(undoEdit)
             for index in changing {
                 let oldValue = state.values[index]
                 state.values[index] = number
@@ -338,10 +634,11 @@ final class GameViewModel {
 
     private func recalculatedErrors(for state: GameState) -> Set<Int> {
         guard errorMode == .immediate else { return [] }
-        return Set((0..<81).filter {
-            guard let value = state.values[$0] else { return false }
-            return !state.isGiven[$0] && value != state.solutionBoard[$0]
-        })
+        return Set(
+            (0..<81).filter {
+                guard let value = state.values[$0] else { return false }
+                return !state.isGiven[$0] && value != state.solutionBoard[$0]
+            })
     }
 
     private func isCompleted(_ state: GameState) -> Bool {
@@ -365,13 +662,15 @@ final class GameViewModel {
         }
     }
 
-    private func pushUndoSnapshot(_ snapshot: GameStateSnapshot? = nil) {
-        if let snapshot {
-            undoStack.append(snapshot)
+    /// undo 스택에 되돌림 항목을 쌓는다.
+    /// edit가 nil이면 지금 상태를, 있으면 호출자가 캡처한 시점의 상태를 쌓는다.
+    private func pushUndoEdit(_ edit: BoardEdit? = nil) {
+        if let edit {
+            undoStack.append(edit)
             return
         }
         guard let state, !state.isCompleted, !state.isFailed else { return }
-        undoStack.append(GameStateSnapshot(state: state))
+        undoStack.append(BoardEdit(state: state))
     }
 
     private func persistAfterMutation() {
@@ -437,16 +736,25 @@ final class GameViewModel {
         errorLimitEnabled: Bool
     ) -> GameState {
         var normalized = restoredState
+        // 힌트 강조는 열려 있는 시트 세션에 딸린 표시 상태다. 세션 없이 복원되면
+        // 닫을 수 없는 강조가 남으므로 비운다(hintsUsed는 유지 → 소모는 되돌아가지 않는다).
+        //
+        // 5-1단계에서 저장 포맷(v3)이 이 필드를 더는 인코딩하지 않으므로 **저장 경로 가드로서는
+        // 죽은 코드다.** 그래도 남기는 이유: 이 이니셜라이저는 `GameState`를 그대로 받으므로
+        // 인메모리 공급자(테스트, 미래의 다른 복원 경로)에 대한 **입력 계약** 가드로 살아 있다.
+        // 즉 지키는 대상이 "디스크 잔류물"에서 "인메모리 입력"으로 바뀌었다.
+        normalized.hintHighlight = .empty
         normalized.mistakeLimit = errorLimitEnabled ? (restoredState.mistakeLimit ?? 3) : nil
         if errorLimitEnabled, let limit = normalized.mistakeLimit, normalized.mistakeCount >= limit {
             normalized.mistakeCount = limit
             normalized.isFailed = true
         }
         if errorMode == .immediate {
-            normalized.errorIndices = Set((0..<81).filter {
-                guard let value = normalized.values[$0] else { return false }
-                return !normalized.isGiven[$0] && value != normalized.solutionBoard[$0]
-            })
+            normalized.errorIndices = Set(
+                (0..<81).filter {
+                    guard let value = normalized.values[$0] else { return false }
+                    return !normalized.isGiven[$0] && value != normalized.solutionBoard[$0]
+                })
         } else {
             normalized.errorIndices = []
         }

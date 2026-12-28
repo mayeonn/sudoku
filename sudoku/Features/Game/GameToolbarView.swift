@@ -19,9 +19,24 @@ struct GameToolbarView: View {
     /// undo 가능 여부(표시용). false면 취소 버튼 비활성.
     let canUndo: Bool
 
-    /// 남은 힌트 개수(표시용). 0이면 힌트 버튼 비활성.
+    /// 남은 힌트 개수(배지 표시용).
     /// 힌트 지급/소모 정책은 5단계 책임이며 여기서는 주입값으로 표시만 한다.
     var hintCount: Int = 0
+
+    /// 힌트 버튼 활성 여부(표시용). 상위(`GameViewModel.canUseHint`)가 판단한 결과를 그대로 받는다.
+    ///
+    /// 잔여 개수(`hintCount`)로 직접 판단하지 않는 이유: 잔여가 남아 있어도 열 수 없는 상태
+    /// (해석 중, 시트가 이미 열림, 판 종료)가 있다. 개수만 보면 그 상태에서 버튼이 활성인데
+    /// 탭이 조용히 삼켜진다. 게이트와 버튼 상태를 한 값에 묶어 어긋날 수 없게 한다.
+    var isHintEnabled: Bool = true
+
+    /// 힌트를 열 수 없었음을 알리는 틱(`unavailable` 경로). 증가할 때마다 힌트 아이콘이 한 번 튄다.
+    ///
+    /// 이 경로는 힌트를 소모하지 않아 버튼이 계속 활성이고 시트도 강조도 뜨지 않으므로,
+    /// 신호가 없으면 "버튼이 고장났다"로 읽힌다. 상위가 경고 햅틱도 울리지만 햅틱은 설정에서
+    /// 끌 수 있어 그 설정에서는 관측 가능한 반응이 0이 된다. 새 UI 배관(토스트·안내 문구)을
+    /// 만들지 않고 기존 아이콘에 심볼 효과만 얹어 시각 신호를 확보한다.
+    var hintUnavailableTick: Int = 0
 
     var onUndo: () -> Void = {}
     var onErase: () -> Void = {}
@@ -61,26 +76,31 @@ struct GameToolbarView: View {
                 identifier: "tool_hint",
                 isActive: false,
                 badge: "\(max(hintCount, 0))",
+                symbolBounceTrigger: hintUnavailableTick,
                 action: onHint
             )
-            .disabled(hintCount <= 0)
+            .disabled(!isHintEnabled)
         }
         .padding(.horizontal, 8)
     }
 
     /// 아이콘 + 라벨 툴바 버튼. badge가 있으면 개수를 함께 표시한다.
+    /// - Parameter symbolBounceTrigger: 값이 바뀔 때 아이콘을 한 번 튀게 하는 트리거.
+    ///   기본값 0을 넘기는 버튼은 값이 변하지 않으므로 애니메이션이 발생하지 않는다.
     private func toolbarButton(
         title: String,
         systemImage: String,
         identifier: String,
         isActive: Bool,
         badge: String? = nil,
+        symbolBounceTrigger: Int = 0,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: systemImage)
                     .font(.title3)
+                    .symbolEffect(.bounce, options: .nonRepeating, value: symbolBounceTrigger)
                 Text(badge.map { "\(title) \($0)" } ?? title)
                     .font(.caption2)
             }
@@ -98,9 +118,9 @@ struct GameToolbarView: View {
 #Preview {
     VStack(spacing: 24) {
         // undo 가능 + 힌트 있음.
-        GameToolbarView(isPencilMode: false, canUndo: true, hintCount: 3)
+        GameToolbarView(isPencilMode: false, canUndo: true, hintCount: 3, isHintEnabled: true)
         // undo 불가 + 힌트 없음(둘 다 disabled) + 연필 모드 on.
-        GameToolbarView(isPencilMode: true, canUndo: false, hintCount: 0)
+        GameToolbarView(isPencilMode: true, canUndo: false, hintCount: 0, isHintEnabled: false)
     }
     .padding()
 }
