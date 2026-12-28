@@ -1,0 +1,288 @@
+// SudokuGridView.swift
+// sudoku
+//
+// 9×9 스도쿠 그리드를 그리는 순수 렌더 컴포넌트.
+//
+// 설계 경계(UI-only):
+// - 입력 모드/고정 숫자/연필 모드/게임 규칙을 알지 않는다.
+// - 렌더에 필요한 값(숫자, 고정 여부, 렌더 상태, 연필 마크)만 값으로 주입받는다.
+// - 탭/드래그로 얻은 flat index(0..<81, row-major)만 콜백으로 상위에 전달한다.
+//   선택/입력 해석은 전적으로 상위(GameView)의 책임이다.
+// - LongPressGesture는 이 그리드에 절대 추가하지 않는다(고정 모드는 NumberPad 전용).
+
+import SwiftUI
+
+// MARK: - SudokuGridView
+
+struct SudokuGridView: View {
+
+    // MARK: 렌더 입력(값 주입)
+
+    /// 각 셀의 확정 숫자. nil이면 빈 칸. count == 81, row-major.
+    let values: [Int?]
+
+    /// 각 셀이 고정(given) 숫자인지 여부. count == 81, row-major.
+    let isGiven: [Bool]
+
+    /// 각 셀의 렌더 상태. count == 81, row-major.
+    /// 우선순위는 상위(GameView)가 이미 결정해 최종 상태만 전달한다.
+    let renderStates: [CellRenderState]
+
+    /// 각 셀의 연필(메모) 후보 숫자 집합. count == 81, row-major.
+    /// 확정 숫자가 있는 셀에서는 표시하지 않는다.
+    let pencilMarks: [Set<Int>]
+
+    // MARK: 콜백(index-only)
+
+    /// 셀 탭 시 해당 셀의 flat index를 전달한다.
+    var onTap: (Int) -> Void = { _ in }
+
+    /// 새 드래그 제스처가 시작(첫 드래그 판정)될 때 한 번 호출된다.
+    /// 이 콜백은 제스처 "생명주기" 신호일 뿐이며 선택/입력 정책을 담지 않는다.
+    /// 이전 드래그/탭 선택을 새 드래그로 교체할지 여부는 전적으로 상위(GameView)가 결정한다.
+    /// (이 신호가 없으면 상위는 "새 드래그 시작"을 알 수 없어 선택이 잘못 누적된다.)
+    var onDragBegin: () -> Void = {}
+
+    /// 드래그 중 새 셀에 "진입"할 때마다 그 셀의 flat index를 순차 전달한다.
+    /// 선택 집합 누적은 상위(GameView)의 책임이다.
+    var onDragSelect: (Int) -> Void = { _ in }
+
+    // MARK: 내부 제스처 상태
+
+    /// 현재 제스처가 진행 중인지 여부. 첫 onChanged를 감지해 상태를 초기화하는 데 쓴다.
+    /// (분류에 필요한 시작점은 gesture.startLocation을 직접 사용하므로 따로 보관하지 않는다.)
+    @State private var isGestureActive = false
+
+    /// 드래그 중 마지막으로 콜백한 셀 index. 같은 셀 반복 콜백을 막는다.
+    @State private var lastDraggedIndex: Int?
+
+    /// 이번 제스처가 드래그로 판정되었는지. true면 종료 시 탭 콜백을 보내지 않는다.
+    @State private var didDrag = false
+
+    var body: some View {
+        // 부모가 배정한 정사각형 영역 안에서만 그린다.
+        // (전체 화면 점유를 막기 위해 프레임 상한은 상위 레이아웃이 책임진다.)
+        GeometryReader { proxy in
+            let gridSize = min(proxy.size.width, proxy.size.height)
+            let cellSize = gridSize / CGFloat(GameInputGeometry.cellCount)
+
+            ZStack(alignment: .topLeading) {
+                cells(cellSize: cellSize)
+                gridLines(gridSize: gridSize, cellSize: cellSize)
+            }
+            .frame(width: gridSize, height: gridSize)
+            .contentShape(Rectangle())
+            .gesture(dragGesture(gridSize: gridSize))
+            // UI 테스트에서 그리드와 각 칸을 찾기 위한 식별자 컨테이너.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("grid")
+        }
+        // 정사각형 유지: 부모가 준 영역 안에서 1:1 비율을 지킨다.
+        .aspectRatio(1, contentMode: .fit)
+    }
+
+    // MARK: - 셀 렌더
+
+    /// 81개 셀의 숫자/배경을 그린다.
+    private func cells(cellSize: CGFloat) -> some View {
+        ForEach(0..<81, id: \.self) { index in
+            let (row, column) = (index / 9, index % 9)
+            cellView(index: index, cellSize: cellSize)
+                .frame(width: cellSize, height: cellSize)
+                .offset(
+                    x: CGFloat(column) * cellSize,
+                    y: CGFloat(row) * cellSize
+                )
+        }
+    }
+
+    /// 한 셀의 배경색, 숫자 또는 연필 마크를 그린다.
+    private func cellView(index: Int, cellSize: CGFloat) -> some View {
+        let state = renderStates[index]
+        return ZStack {
+            Rectangle()
+                .fill(backgroundColor(for: state))
+            cellContent(index: index, cellSize: cellSize)
+        }
+        // UI 테스트용 칸 식별자. index는 0~80이며 행 = index / 9, 열 = index % 9.
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("cell_\(index)")
+    }
+
+    /// 확정 숫자가 있으면 숫자를, 없으면 연필 마크를 그린다.
+    @ViewBuilder
+    private func cellContent(index: Int, cellSize: CGFloat) -> some View {
+        if let value = values[index] {
+            Text("\(value)")
+                // Dynamic Type에 맞춰 셀 크기에 비례하는 상대 폰트 사용.
+                .font(.system(size: cellSize * 0.6, weight: isGiven[index] ? .bold : .regular))
+                .foregroundStyle(numberColor(index: index))
+                .minimumScaleFactor(0.5)
+        } else if !pencilMarks[index].isEmpty {
+            pencilMarkGrid(pencilMarks[index], cellSize: cellSize)
+        }
+    }
+
+    /// 연필 마크를 3×3 미니 그리드로 배치한다.
+    private func pencilMarkGrid(_ marks: Set<Int>, cellSize: CGFloat) -> some View {
+        let markFont = cellSize * 0.22
+        return VStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { r in
+                HStack(spacing: 0) {
+                    ForEach(0..<3, id: \.self) { c in
+                        let number = r * 3 + c + 1
+                        Text(marks.contains(number) ? "\(number)" : " ")
+                            .font(.system(size: markFont))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+        .padding(cellSize * 0.05)
+    }
+
+    // MARK: - 그리드 선(3×3 박스 경계)
+
+    /// 얇은 셀 경계선과 굵은 3×3 박스 경계선을 그린다.
+    private func gridLines(gridSize: CGFloat, cellSize: CGFloat) -> some View {
+        Path { path in
+            for i in 0...GameInputGeometry.cellCount {
+                let position = CGFloat(i) * cellSize
+                // 세로선
+                path.move(to: CGPoint(x: position, y: 0))
+                path.addLine(to: CGPoint(x: position, y: gridSize))
+                // 가로선
+                path.move(to: CGPoint(x: 0, y: position))
+                path.addLine(to: CGPoint(x: gridSize, y: position))
+            }
+        }
+        .stroke(Color.secondary.opacity(0.4), lineWidth: 0.5)
+        .overlay(boxLines(gridSize: gridSize, cellSize: cellSize))
+    }
+
+    /// 3×3 박스 경계를 굵게 덧그린다.
+    private func boxLines(gridSize: CGFloat, cellSize: CGFloat) -> some View {
+        Path { path in
+            for i in stride(from: 0, through: GameInputGeometry.cellCount, by: 3) {
+                let position = CGFloat(i) * cellSize
+                path.move(to: CGPoint(x: position, y: 0))
+                path.addLine(to: CGPoint(x: position, y: gridSize))
+                path.move(to: CGPoint(x: 0, y: position))
+                path.addLine(to: CGPoint(x: gridSize, y: position))
+            }
+        }
+        .stroke(Color.primary, lineWidth: 1.5)
+    }
+
+    // MARK: - 제스처
+
+    /// 단일 DragGesture(minimumDistance: 0)로 탭과 드래그를 통합 처리한다.
+    /// 이동 거리 임계값으로 GameInputGeometry가 종류를 판정하므로
+    /// 별도의 TapGesture와 충돌하지 않는다.
+    private func dragGesture(gridSize: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { gesture in
+                if !isGestureActive {
+                    isGestureActive = true
+                    lastDraggedIndex = nil
+                    didDrag = false
+                }
+
+                let kind = GameInputGeometry.classifyGesture(
+                    start: gesture.startLocation,
+                    current: gesture.location
+                )
+
+                guard kind == .drag else { return }
+
+                // 이 제스처가 처음 드래그로 판정되는 순간 "새 드래그 시작"을 한 번 알린다.
+                // (didDrag는 이 제스처가 드래그였음을 종료 시점에 판별하는 데도 쓰인다.)
+                if !didDrag {
+                    didDrag = true
+                    onDragBegin()
+                }
+
+                // 드래그 중 새로운 셀에 진입할 때마다 순차 콜백.
+                if let index = GameInputGeometry.index(at: gesture.location, gridSize: gridSize),
+                    index != lastDraggedIndex
+                {
+                    lastDraggedIndex = index
+                    onDragSelect(index)
+                }
+            }
+            .onEnded { gesture in
+                defer {
+                    isGestureActive = false
+                    lastDraggedIndex = nil
+                    didDrag = false
+                }
+
+                // 드래그로 판정되었으면 탭 콜백을 보내지 않는다.
+                guard !didDrag else { return }
+
+                if let index = GameInputGeometry.index(at: gesture.location, gridSize: gridSize) {
+                    onTap(index)
+                }
+            }
+    }
+
+    // MARK: - 스타일 매핑
+
+    /// 렌더 상태를 배경색으로 매핑한다(스타일 매핑만 담당).
+    private func backgroundColor(for state: CellRenderState) -> Color {
+        switch state {
+        case .normal:
+            return Color(.systemBackground)
+        case .related:
+            return Color.accentColor.opacity(0.08)
+        case .sameNumber:
+            return Color.accentColor.opacity(0.18)
+        case .hintTarget:
+            return Color.yellow.opacity(0.35)
+        case .selected:
+            return Color.accentColor.opacity(0.30)
+        case .error:
+            return Color.red.opacity(0.30)
+        }
+    }
+
+    /// 숫자 색상: 고정 숫자는 진하게, 오답은 빨강, 사용자 입력은 accent.
+    private func numberColor(index: Int) -> Color {
+        if renderStates[index] == .error {
+            return .red
+        }
+        return isGiven[index] ? .primary : .accentColor
+    }
+}
+
+// MARK: - Preview
+
+#Preview {
+    // GameViewModel 없이 값 + no-op 클로저만으로 Preview 가능.
+    var values = [Int?](repeating: nil, count: 81)
+    values[0] = 5
+    values[10] = 3
+    values[80] = 9
+
+    var given = [Bool](repeating: false, count: 81)
+    given[0] = true
+
+    var states = [CellRenderState](repeating: .normal, count: 81)
+    states[10] = .selected
+    states[11] = .related
+    states[0] = .sameNumber
+    states[40] = .hintTarget
+    states[80] = .error
+
+    var marks = [Set<Int>](repeating: [], count: 81)
+    marks[20] = [1, 4, 7]
+
+    return SudokuGridView(
+        values: values,
+        isGiven: given,
+        renderStates: states,
+        pencilMarks: marks
+    )
+    .padding()
+}
