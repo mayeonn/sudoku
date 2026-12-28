@@ -467,6 +467,10 @@ private final class FakeHomeProgressRepository: GameProgressRepository {
         restored = RestoredGameProgresses(active: state, terminal: restored.terminal)
     }
 
+    func discardActiveProgresses() throws {
+        restored = RestoredGameProgresses(active: nil, terminal: restored.terminal)
+    }
+
     func deleteProgress(attemptID: String) throws {
         deleteCallCount += 1
         restored = RestoredGameProgresses(

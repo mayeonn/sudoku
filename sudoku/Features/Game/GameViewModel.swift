@@ -15,6 +15,19 @@ final class GameViewModel {
         var tick: Int = 0
     }
 
+    /// View가 플랫폼별 피드백으로 변환하는 메모리 전용 게임 이벤트.
+    /// 도메인 상태·undo·snapshot에는 포함하지 않아 복원이나 되돌리기에서 재생되지 않는다.
+    struct GameplayFeedbackEvent: Equatable {
+        enum Kind: Equatable {
+            case invalidAction
+            case incorrectEntry
+            case mistakeLimitReached
+        }
+
+        var kind: Kind = .invalidAction
+        var sequence = 0
+    }
+
     /// 열려 있는 힌트 세션. 메모리 전용이며 저장하지 않는다.
     /// 시트를 닫으면 사라지고, 앱을 다시 켜면 힌트 시트는 열려 있지 않다
     /// (`hintsUsed`만 저장되므로 소모 여부는 유지된다).
@@ -39,10 +52,12 @@ final class GameViewModel {
     }
 
     private(set) var rejectedPencilInput = RejectedPencilInput()
+    /// 게임 규칙이 발행하고 View가 햅틱 설정에 따라 소비하는 단일 피드백 채널.
+    private(set) var gameplayFeedback = GameplayFeedbackEvent()
     /// 힌트를 열 수 없었음을 알리는 틱. 보드가 꽉 차 공개할 빈 칸조차 없을 때
     /// (`unavailable`) 증가한다. 이 경로는 힌트를 소모하지 않으므로 툴바 버튼이 계속
-    /// 활성인데 시트도 강조도 없어 버튼이 고장난 것처럼 보인다. rejectedPencilInput과
-    /// 같은 방식으로 GameView가 햅틱만 울려 "요청은 접수됐고 보여줄 것이 없다"를 전달한다.
+    /// 활성인데 시트도 강조도 없어 버튼이 고장난 것처럼 보인다. 이 틱은 아이콘 애니메이션만
+    /// 구동하고, 햅틱은 gameplayFeedback 채널로 발행한다.
     ///
     /// 경합 폐기(해석 중 플레이어 입력으로 결과를 버린 경우)에서는 울리지 않는다 —
     /// 그 경로는 플레이어 자신의 입력이 원인이고 그 입력이 이미 피드백을 주므로,
@@ -54,6 +69,9 @@ final class GameViewModel {
     }
     private(set) var boardViewState = GameBoardViewState.empty
     private(set) var headerViewState = GameHeaderViewState.empty
+    private(set) var resultPresentation: GameResultPresentation?
+    private(set) var terminalExitErrorMessage: String?
+    @ObservationIgnored private var requiresTerminalRetryBeforeExit = false
     private(set) var hintSession: HintSession? {
         didSet { synchronizePresentation() }
     }
@@ -69,6 +87,7 @@ final class GameViewModel {
     private let progressRepository: any GameProgressRepository
     private let recordRepository: any GameRecordRepository
     private let userID: String?
+    private let numberHighlightEnabled: Bool
     private let clock: @Sendable () -> Date
 
     init(
@@ -76,12 +95,14 @@ final class GameViewModel {
         progressRepository: any GameProgressRepository,
         recordRepository: any GameRecordRepository,
         userID: String? = nil,
+        numberHighlightEnabled: Bool = true,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         state = Self.normalizedInitialState(initialState)
         self.progressRepository = progressRepository
         self.recordRepository = recordRepository
         self.userID = userID
+        self.numberHighlightEnabled = numberHighlightEnabled
         self.clock = clock
         synchronizePresentation()
     }
@@ -442,6 +463,7 @@ final class GameViewModel {
         // 무반응으로 끝나지 않도록 틱만 올린다(위 hintUnavailableTick 주석 참조).
         guard resolution != .unavailable else {
             hintUnavailableTick += 1
+            emitGameplayFeedback(.invalidAction)
             return
         }
 
@@ -514,6 +536,20 @@ final class GameViewModel {
         saveProgress()
     }
 
+    /// 결과 화면을 닫기 전에 최초 terminal checkpoint 실패만 한 번 더 시도한다.
+    /// checkpoint가 이미 저장된 기록/삭제 실패는 홈 복구 경로가 이어서 처리할 수 있다.
+    func prepareForResultExit() -> Bool {
+        guard resultPresentation != nil else { return true }
+        terminalExitErrorMessage = nil
+        guard requiresTerminalRetryBeforeExit else { return true }
+
+        finalizeTerminalGameIfNeeded()
+        guard requiresTerminalRetryBeforeExit else { return true }
+
+        terminalExitErrorMessage = "게임 결과를 저장하지 못했습니다. 다시 시도해 주세요."
+        return false
+    }
+
     /// 판이 완료·실패하지 않았는지.
     private var isPlayable: Bool {
         !state.isCompleted && !state.isFailed
@@ -558,6 +594,7 @@ final class GameViewModel {
         let targets = indices.filter { isUsableIndex($0) && !state.isGiven[$0] }
         guard !targets.isEmpty else { return .ignored }
         let effectiveMode = mode ?? state.inputMode
+        var feedbackKind: GameplayFeedbackEvent.Kind?
 
         if effectiveMode.isPencil {
             let editable = targets.filter { state.values[$0] == nil }
@@ -579,6 +616,7 @@ final class GameViewModel {
                     indices: blocked,
                     tick: rejectedPencilInput.tick + 1
                 )
+                emitGameplayFeedback(.invalidAction)
             }
             let changing = editable.subtracting(blocked)
             guard !changing.isEmpty else { return .rejected }
@@ -591,7 +629,13 @@ final class GameViewModel {
                 }
             }
         } else {
-            let changing = targets.filter { state.values[$0] != number || !state.pencilMarks[$0].isEmpty }
+            let mistakeCountBeforeInput = state.mistakeCount
+            // 정답과 일치한 사용자 입력 칸은 확정 상태다. 일반 숫자 입력으로는 덮어쓰지 않고,
+            // 지우기로 nil이 된 뒤에만 다시 입력 대상으로 돌아온다.
+            let replaceable = targets.filter { state.values[$0] != state.solutionBoard[$0] }
+            let changing = replaceable.filter {
+                state.values[$0] != number || !state.pencilMarks[$0].isEmpty
+            }
             guard !changing.isEmpty else { return .ignored }
             pushUndoEdit(undoEdit)
             for index in changing {
@@ -608,6 +652,9 @@ final class GameViewModel {
                     }
                 }
             }
+            if state.mistakeCount > mistakeCountBeforeInput {
+                feedbackKind = state.isFailed ? .mistakeLimitReached : .incorrectEntry
+            }
             state.errorIndices = state.errorMode == .immediate ? recalculatedErrors(for: state) : []
             if !state.isFailed, isCompleted(state) {
                 state.markCompleted(at: clock())
@@ -619,8 +666,18 @@ final class GameViewModel {
         }
 
         self.state = state
+        if let feedbackKind {
+            emitGameplayFeedback(feedbackKind)
+        }
         persistAfterMutation()
         return .changed
+    }
+
+    private func emitGameplayFeedback(_ kind: GameplayFeedbackEvent.Kind) {
+        gameplayFeedback = GameplayFeedbackEvent(
+            kind: kind,
+            sequence: gameplayFeedback.sequence &+ 1
+        )
     }
 
     private func removePencilMark(_ number: Int, fromPeersOf index: Int, in state: inout GameState) {
@@ -720,13 +777,15 @@ final class GameViewModel {
     /// 점수 계산·기록 플래그·삭제 실패 재시도 순서는 UseCase가 단독으로 소유한다.
     private func finalizeTerminalGameIfNeeded() {
         guard state.isCompleted || state.isFailed else { return }
-        self.state = FinalizeTerminalGameUseCase(
+        let result = FinalizeTerminalGameUseCase(
             progressRepository: progressRepository,
             recordRepository: recordRepository
-        ).execute(
+        ).executeReportingStatus(
             state: state,
             userID: userID
         )
+        requiresTerminalRetryBeforeExit = result.requiresRetryBeforeExit
+        self.state = result.state
     }
 
     // MARK: - Presentation projection
@@ -739,7 +798,8 @@ final class GameViewModel {
         let board = GameBoardViewState(
             state: state,
             canUndo: canPerformUndo,
-            canUseHint: canRequestHint
+            canUseHint: canRequestHint,
+            numberHighlightEnabled: numberHighlightEnabled
         )
         if board != boardViewState {
             boardViewState = board
@@ -753,6 +813,11 @@ final class GameViewModel {
         )
         if header != headerViewState {
             headerViewState = header
+        }
+
+        let result = GameResultPresentation(state: state)
+        if result != resultPresentation {
+            resultPresentation = result
         }
     }
 

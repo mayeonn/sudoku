@@ -120,6 +120,23 @@ struct GameViewModelTests {
         #expect(model.renderStates.contains(.sameNumber))
     }
 
+    @Test func disabledNumberHighlightKeepsDomainFocusButRemovesBothVisualEffects() {
+        let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: [2, 3])
+        state.highlightedNumber = 2
+        state.pencilMarks[2] = [2, 5]
+        let model = GameViewModel(
+            initialState: state,
+            progressRepository: repo,
+            recordRepository: repo,
+            numberHighlightEnabled: false
+        )
+
+        #expect(model.state.highlightedNumber == 2)
+        #expect(model.pencilMarkHighlight == nil)
+        #expect(!model.renderStates.contains(.sameNumber))
+    }
+
     @Test(arguments: [4, 36, 10])
     func pencilRejectsIndependentRowColumnAndBoxPeers(peer: Int) {
         let repo = FakeGameProgressRepository()
@@ -1326,6 +1343,13 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
             throw saveProgressError
         }
         savedStates.append(state)
+    }
+
+    func discardActiveProgresses() throws {
+        if let deleteProgressError {
+            throw deleteProgressError
+        }
+        savedStates.removeAll { !$0.isCompleted && !$0.isFailed }
     }
 
     func deleteProgress(attemptID: String) throws {

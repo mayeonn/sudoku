@@ -9,6 +9,7 @@ import SwiftUI
 struct AppRootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSession.self) private var session
+    @Environment(AppSettings.self) private var settings
     @Environment(\.scenePhase) private var scenePhase
     @State private var bankCoordinator: PuzzleBankCoordinator?
     @State private var bankSetupErrorMessage: String?
@@ -19,7 +20,10 @@ struct AppRootView: View {
             bankSetupErrorMessage: bankSetupErrorMessage,
             onRetryBankSetup: setUpBankIfNeeded
         )
-        .fullScreenCover(item: activeGameBinding) { activeGame in
+        .fullScreenCover(
+            item: activeGameBinding,
+            onDismiss: session.completeGameDismissal
+        ) { activeGame in
             GameFlowView(activeGame: activeGame)
         }
         .task {
@@ -28,6 +32,7 @@ struct AppRootView: View {
         .onChange(of: scenePhase) { _, phase in
             bankCoordinator?.setRefillEnabled(phase == .active)
         }
+        .preferredColorScheme(settings.theme.preferredColorScheme)
     }
 
     private var activeGameBinding: Binding<AppSession.ActiveGame?> {

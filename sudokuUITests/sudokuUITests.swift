@@ -24,19 +24,37 @@ final class sudokuUITests: XCTestCase {
 
     @MainActor
     func testExample() throws {
-        // UI tests must launch the application that they test.
-        let app = XCUIApplication()
+        let app = makeApp()
+        app.launch()
+    }
+
+    @MainActor
+    func testSettingsShowsOnlyImplementedControls() throws {
+        let app = makeApp()
         app.launch()
 
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // XCUIAutomation Documentation
-        // https://developer.apple.com/documentation/xcuiautomation
+        let settingsTab = app.tabBars.buttons["설정"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 10))
+        settingsTab.tap()
+
+        let themePicker = app.buttons["settings_theme_picker"]
+        XCTAssertTrue(themePicker.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.switches["settings_mistake_limit_toggle"].exists)
+        XCTAssertTrue(app.switches["settings_number_highlight_toggle"].exists)
+        XCTAssertTrue(app.switches["settings_haptic_toggle"].exists)
+        XCTAssertFalse(app.switches["settings_sound_toggle"].exists)
+        XCTAssertFalse(app.otherElements["settings_error_mode_picker"].exists)
+
+        themePicker.tap()
+        let darkTheme = app.buttons["다크"]
+        XCTAssertTrue(darkTheme.waitForExistence(timeout: 10))
+        darkTheme.tap()
+        XCTAssertTrue(waitForPickerValue(themePicker, "다크"))
     }
 
     @MainActor
     func testRecordsTabUsesDifficultyTabsForSelectedEmptyStatistics() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
+        let app = makeApp()
         app.launch()
 
         XCTAssertFalse(app.tabBars.buttons["랭킹"].exists)
@@ -61,8 +79,7 @@ final class sudokuUITests: XCTestCase {
 
     @MainActor
     func testRecordsDifficultySwipeStaysInSyncWithSegmentedPicker() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
+        let app = makeApp()
         app.launch()
 
         let picker = try openRecordsDifficultyPicker(app)
@@ -87,6 +104,13 @@ final class sudokuUITests: XCTestCase {
     }
 
     @MainActor
+    private func makeApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
+        return app
+    }
+
+    @MainActor
     private func openRecordsDifficultyPicker(_ app: XCUIApplication) throws -> XCUIElement {
         let recordsTab = app.tabBars.buttons["내 기록"]
         XCTAssertTrue(recordsTab.waitForExistence(timeout: 10))
@@ -98,6 +122,22 @@ final class sudokuUITests: XCTestCase {
             "기록 난이도 picker를 찾지 못했다"
         )
         return picker
+    }
+
+    @MainActor
+    private func waitForPickerValue(
+        _ picker: XCUIElement,
+        _ expectedValue: String,
+        timeout: TimeInterval = 10
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if picker.label.contains(expectedValue) || picker.value as? String == expectedValue {
+                return true
+            }
+            usleep(200_000)
+        }
+        return picker.label.contains(expectedValue) || picker.value as? String == expectedValue
     }
 
     @MainActor
@@ -138,7 +178,7 @@ final class sudokuUITests: XCTestCase {
     func testLaunchPerformance() throws {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
-            XCUIApplication().launch()
+            makeApp().launch()
         }
     }
 }

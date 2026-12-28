@@ -1,4 +1,3 @@
-import Foundation
 import SwiftData
 import SwiftUI
 
@@ -108,7 +107,9 @@ struct HomeView: View {
                     .padding(.horizontal, 40)
                 }
 
-                Button(action: viewModel.presentDifficultySheet) {
+                Button {
+                    viewModel.presentDifficultySheet()
+                } label: {
                     Text("새 게임")
                         .font(AppTypography.primaryAction)
                         .frame(maxWidth: .infinity)
@@ -149,6 +150,14 @@ struct HomeView: View {
         .onChange(of: session.activeGame?.id) { _, activeGameID in
             if activeGameID == nil {
                 viewModel.refresh()
+            }
+        }
+        .onChange(of: session.pendingHomeIntent?.id, initial: true) { _, _ in
+            consumePendingHomeIntent()
+        }
+        .onChange(of: puzzleFactory != nil) { _, isAvailable in
+            if isAvailable {
+                consumePendingHomeIntent()
             }
         }
     }
@@ -240,6 +249,16 @@ struct HomeView: View {
         )
     }
 
+    private func consumePendingHomeIntent() {
+        guard
+            let intent = session.pendingHomeIntent,
+            intent.kind == .presentNewGameDifficulty,
+            puzzleFactory != nil,
+            viewModel.presentDifficultySheet()
+        else { return }
+        session.consumeHomeIntent(id: intent.id)
+    }
+
     private func startNewGame(difficulty: Difficulty) {
         guard let puzzleFactory else { return }
         let factory: PuzzleFactory = { difficulty in
@@ -247,14 +266,10 @@ struct HomeView: View {
         }
         viewModel.startNewGame(
             difficulty: difficulty,
-            mistakeLimit: (isUITesting ? false : settings.errorLimitEnabled) ? 3 : nil,
+            mistakeLimit: settings.errorLimitEnabled ? 3 : nil,
             errorMode: GameErrorMode.from(settings.errorMode),
             puzzleFactory: factory
         )
-    }
-
-    private var isUITesting: Bool {
-        ProcessInfo.processInfo.environment["SUDOKU_UI_TESTING"] == "1"
     }
 }
 
@@ -263,7 +278,7 @@ struct HomeView: View {
         puzzleFactory: { difficulty in AppPuzzleFixtures.make(difficulty: difficulty) }
     )
     .environment(AppSession())
-    .environment(AppSettings())
+    .environment(AppSettings.transient())
     .modelContainer(
         for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
         inMemory: true

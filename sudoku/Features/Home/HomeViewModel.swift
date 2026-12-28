@@ -87,10 +87,12 @@ final class HomeViewModel {
         }
     }
 
-    func presentDifficultySheet() {
-        guard newGameTask == nil else { return }
+    @discardableResult
+    func presentDifficultySheet() -> Bool {
+        guard newGameTask == nil, !isDifficultySheetPresented else { return false }
         newGameErrorMessage = nil
         isDifficultySheetPresented = true
+        return true
     }
 
     func dismissDifficultySheet() {

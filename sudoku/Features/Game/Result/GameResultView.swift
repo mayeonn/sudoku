@@ -1,0 +1,221 @@
+import SwiftUI
+
+struct GameResultView: View {
+    let result: GameResultPresentation
+    let persistenceErrorMessage: String?
+    let onExit: () -> Void
+    let onStartNewGame: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Spacer(minLength: 24)
+
+                VStack(spacing: 12) {
+                    Image(systemName: iconName)
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .foregroundStyle(accentColor)
+                        .frame(width: 72, height: 72)
+                        .background(iconBackground, in: Circle())
+                        .accessibilityHidden(true)
+
+                    VStack(spacing: 6) {
+                        Text(title)
+                            .font(.title2.bold())
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier(outcomeIdentifier)
+
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if case .completed(let finalScore) = result.outcome {
+                    VStack(spacing: 6) {
+                        Text("최종 점수")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text("\(finalScore.formatted())점")
+                            .font(.largeTitle.bold().monospacedDigit())
+                            .foregroundStyle(AppPalette.accent)
+                            .accessibilityIdentifier("game_result_score")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .appCard()
+                }
+
+                VStack(spacing: 0) {
+                    summaryRow(
+                        title: "난이도",
+                        value: result.difficulty.presentation.title,
+                        identifier: "game_result_difficulty"
+                    )
+                    Divider().padding(.leading, 16)
+                    summaryRow(
+                        title: "플레이 시간",
+                        value: result.elapsedTimeText,
+                        identifier: "game_result_time"
+                    )
+                    Divider().padding(.leading, 16)
+                    summaryRow(
+                        title: "실수",
+                        value: result.mistakeText,
+                        identifier: "game_result_mistakes"
+                    )
+                    if case .completed = result.outcome {
+                        Divider().padding(.leading, 16)
+                        summaryRow(
+                            title: "힌트",
+                            value: "\(result.hintCount)",
+                            identifier: "game_result_hints"
+                        )
+                    }
+                }
+                .appCard(padding: 0)
+
+                if let persistenceErrorMessage {
+                    Text(persistenceErrorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(AppPalette.errorText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("game_result_save_error")
+                }
+
+                Button(action: onExit) {
+                    Text("홈으로")
+                        .font(AppTypography.primaryAction)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
+                .accessibilityIdentifier("game_result_close")
+
+                if case .completed = result.outcome {
+                    Button(action: onStartNewGame) {
+                        Text("새로하기")
+                            .font(AppTypography.primaryAction)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
+                    .accessibilityIdentifier("game_result_new_game")
+                }
+
+                Spacer(minLength: 24)
+            }
+            .padding(.horizontal, AppStyle.screenPadding)
+            .containerRelativeFrame(.vertical, alignment: .center)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(AppPalette.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .accessibilityIdentifier("game_result")
+    }
+
+    private var title: String {
+        switch result.outcome {
+        case .completed:
+            return "퍼즐을 완성했어요"
+        case .failed:
+            return "게임이 종료되었어요"
+        }
+    }
+
+    private var message: String {
+        switch result.outcome {
+        case .completed:
+            return "퍼즐을 끝까지 완성했습니다."
+        case .failed:
+            if let mistakeLimit = result.mistakeLimit {
+                return "실수 \(mistakeLimit)회로 게임이 종료되었습니다."
+            }
+            return "오답 제한에 도달해 게임이 종료되었습니다."
+        }
+    }
+
+    private var iconName: String {
+        switch result.outcome {
+        case .completed: return "checkmark.circle.fill"
+        case .failed: return "xmark.circle.fill"
+        }
+    }
+
+    private var accentColor: Color {
+        switch result.outcome {
+        case .completed: return AppPalette.accent
+        case .failed: return AppPalette.errorText
+        }
+    }
+
+    private var iconBackground: Color {
+        switch result.outcome {
+        case .completed: return AppPalette.related
+        case .failed: return AppPalette.errorFill
+        }
+    }
+
+    private var outcomeIdentifier: String {
+        switch result.outcome {
+        case .completed: return "game_result_completed"
+        case .failed: return "game_result_failed"
+        }
+    }
+
+    private func summaryRow(title: String, value: String, identifier: String) -> some View {
+        HStack(spacing: 16) {
+            Text(title)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 16)
+            Text(value)
+                .fontWeight(.semibold)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .accessibilityIdentifier(identifier)
+        }
+        .font(.body)
+        .padding(.horizontal, AppStyle.screenPadding)
+        .padding(.vertical, 14)
+    }
+}
+
+#if DEBUG
+    #Preview("완료 결과") {
+        GameResultView(
+            result: GameResultPresentation(
+                id: "completed",
+                outcome: .completed(finalScore: 1_234),
+                difficulty: .normal,
+                elapsedTimeText: "08:42",
+                mistakeCount: 1,
+                mistakeLimit: 3,
+                hintCount: 1
+            ),
+            persistenceErrorMessage: nil,
+            onExit: {},
+            onStartNewGame: {}
+        )
+    }
+
+    #Preview("실패 결과") {
+        GameResultView(
+            result: GameResultPresentation(
+                id: "failed",
+                outcome: .failed,
+                difficulty: .hard,
+                elapsedTimeText: "12:18",
+                mistakeCount: 3,
+                mistakeLimit: 3,
+                hintCount: 0
+            ),
+            persistenceErrorMessage: nil,
+            onExit: {},
+            onStartNewGame: {}
+        )
+    }
+#endif

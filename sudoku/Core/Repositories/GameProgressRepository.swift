@@ -15,6 +15,9 @@ protocol GameProgressRepository {
     /// 새 진행의 최초 저장과 기존 비종료 진행 정리를 하나의 저장 경계에서 수행한다.
     /// 실패하면 기존 진행을 그대로 보존해야 한다.
     func replaceActiveProgress(with state: GameState) throws
+    /// 판 규칙 변경 전에 복원 가능한 모든 비종료 진행을 하나의 저장 경계에서 폐기한다.
+    /// 종료 진행은 완료 기록 확정 재시도에 필요하므로 보존한다.
+    func discardActiveProgresses() throws
     func deleteProgress(attemptID: String) throws
 }
 
@@ -179,6 +182,29 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
             try context.save()
             progressCache.removeAll(keepingCapacity: true)
             progressCache[state.attemptID] = replacement
+        } catch {
+            context.rollback()
+            progressCache.removeAll()
+            throw error
+        }
+    }
+
+    func discardActiveProgresses() throws {
+        cancelPendingStage()
+        let progresses = try context.fetch(FetchDescriptor<PuzzleProgress>())
+
+        for progress in progresses {
+            let restored = try? GameStateSnapshot.restoreState(from: progress.snapshotData)
+            // 손상 행은 이어할 수 없고, 비종료 행은 새 판 규칙과 양립하지 않는다.
+            // terminal 행은 FinalizeTerminalGameUseCase의 기록 확정 재시도를 위해 보존한다.
+            if restored == nil || !(restored?.isCompleted == true || restored?.isFailed == true) {
+                context.delete(progress)
+            }
+        }
+
+        do {
+            try context.save()
+            progressCache.removeAll()
         } catch {
             context.rollback()
             progressCache.removeAll()

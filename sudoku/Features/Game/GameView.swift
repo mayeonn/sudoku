@@ -10,20 +10,33 @@ struct GameView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel: GameViewModel
+    private let onExit: () -> Void
+    private let onStartNewGame: () -> Void
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private enum Layout {
+        static let gridToControlsSpacing: CGFloat = 24
+        static let toolbarToNumberPadSpacing: CGFloat = 24
+    }
 
     init(
         initialState: GameState,
         progressRepository: any GameProgressRepository,
         recordRepository: any GameRecordRepository,
-        userID: String? = nil
+        numberHighlightEnabled: Bool,
+        userID: String? = nil,
+        onExit: @escaping () -> Void = {},
+        onStartNewGame: @escaping () -> Void = {}
     ) {
+        self.onExit = onExit
+        self.onStartNewGame = onStartNewGame
         _viewModel = State(
             initialValue: GameViewModel(
                 initialState: initialState,
                 progressRepository: progressRepository,
                 recordRepository: recordRepository,
-                userID: userID
+                userID: userID,
+                numberHighlightEnabled: numberHighlightEnabled
             )
         )
     }
@@ -42,29 +55,41 @@ struct GameView: View {
         // 시트 표시에 필요한 상태는 예외 없이 body에서 값으로 읽는다는 규칙으로 통일한다.
         let hintSession = viewModel.hintSession
         let canApplyHint = viewModel.canApplyHint
-        return GeometryReader { proxy in
-            let isLandscape = proxy.size.width > proxy.size.height
-            Group {
-                if isLandscape {
-                    landscapeLayout
-                } else {
-                    portraitLayout
+        let resultPresentation = viewModel.resultPresentation
+        return Group {
+            if let resultPresentation {
+                GameResultView(
+                    result: resultPresentation,
+                    persistenceErrorMessage: viewModel.terminalExitErrorMessage,
+                    onExit: handleResultExit,
+                    onStartNewGame: handleResultStartNewGame
+                )
+            } else {
+                GeometryReader { proxy in
+                    let isLandscape = proxy.size.width > proxy.size.height
+                    Group {
+                        if isLandscape {
+                            landscapeLayout
+                        } else {
+                            portraitLayout
+                        }
+                    }
+                    // 두 레이아웃 모두 가변 Spacer를 포함하므로 외곽 정렬은 배치에 영향을 주지 않는다.
+                    // 힌트 세션에 따라 정렬을 바꾸지 않아 시트 표시 중 보드가 움직이지 않는다.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            // 정렬을 힌트 세션에 따라 바꾸지 않는다. 두 레이아웃 모두 `Spacer`로 세로를
-            // 채우므로 이 alignment는 배치에 영향을 주지 않는다(portrait는 그리드-컨트롤 사이,
-            // landscape는 controls 열이 흡수한다). 시트 표시가 배치를 건드리지 않는 것이
-            // 5-1단계 실기 피드백("시트가 뜰 때 보드가 움직인다")에 대한 처방이다.
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(AppPalette.background.ignoresSafeArea())
-        .sensoryFeedback(.warning, trigger: viewModel.rejectedPencilInput.tick) { _, _ in
-            settings.hapticEnabled
-        }
-        // 힌트를 열 수 없었을 때(보드가 꽉 차 공개할 빈 칸이 없음) 시트도 강조도 없으므로
-        // 버튼이 고장난 것처럼 보인다. 소모하지 않는 설계를 유지하면서 요청이 접수됐음만 알린다.
-        .sensoryFeedback(.warning, trigger: viewModel.hintUnavailableTick) { _, _ in
-            settings.hapticEnabled
+        // ViewModel은 의미 이벤트만 발행하고, 플랫폼 피드백 종류와 사용자 설정은 View가 소유한다.
+        .sensoryFeedback(trigger: viewModel.gameplayFeedback) { _, event in
+            guard settings.hapticEnabled else { return nil }
+            switch event.kind {
+            case .invalidAction, .incorrectEntry:
+                return .warning
+            case .mistakeLimitReached:
+                return .error
+            }
         }
         // 힌트 시트는 시스템 .sheet로 띄운다. 커스텀 오버레이는 관측된 실패가 없는 한 만들지 않는다.
         // detent를 낮게 잡아 강조된 셀이 시트에 가려질 확률을 줄인다.
@@ -105,6 +130,16 @@ struct GameView: View {
         }
     }
 
+    private func handleResultExit() {
+        guard viewModel.prepareForResultExit() else { return }
+        onExit()
+    }
+
+    private func handleResultStartNewGame() {
+        guard viewModel.prepareForResultExit() else { return }
+        onStartNewGame()
+    }
+
     /// 힌트 시트 표시 바인딩.
     ///
     /// setter가 필요한 이유: `.sheet(isPresented:)`는 드래그로 닫을 때 SwiftUI가 바인딩에
@@ -128,47 +163,43 @@ struct GameView: View {
         )
     }
 
-    /// 보드는 위, 컨트롤·배너는 아래로 고정한다. 남는 세로 여유는 그 사이에 둔다.
-    ///
-    /// `Spacer`가 필요한 이유(5-1단계 실기 피드백): 이 VStack에는 세로로 늘어나는 자식이
-    /// 하나도 없어서(`gridSection`은 `aspectRatio(1, .fit)`, 컨트롤은 `maxWidth`만, 배너는
-    /// 고정 높이) 스택 높이가 자식 합이고 화면 중앙에 떠 있었다. 그래서 그리드 하단이
-    /// `(H − C)/2`만큼 내려와 힌트 시트에 가려졌다.
-    ///
-    /// 처음에는 힌트 세션 동안에만 상단 정렬로 바꿨는데, 실기에서 시트가 뜰 때 보드가 움직이는
-    /// 것이 관측됐다(정렬 변경이 시트 표시 트랜잭션의 애니메이션에 얹힌다). 조건에 따라 배치가
-    /// 달라지는 구조 자체가 원인이므로 **분기를 없애고 항상 이 배치를 쓴다.** 힌트가 열려도
-    /// 레이아웃이 바뀌지 않으므로 움직임이 원리적으로 발생하지 않는다.
-    ///
-    /// 여유를 그리드와 컨트롤 **사이**에 두는 이유: 배너 위에 두면 넘버패드와 배너 사이가
-    /// 빈 구멍으로 보이고, 배너는 `.ignoresSafeArea(edges: .bottom)`으로 화면 바닥에 붙는
-    /// 전제이므로 아래로 밀 수 없다. 그리드는 폭 제한이라 `Spacer` 추가로 크기가 바뀌지 않는다
-    /// (`layoutPriority(1)`이 그리드에 먼저 제안을 배정하고 `Spacer`가 잔여를 흡수한다).
+    /// 게임판과 조작부 사이에는 최대 24pt를 두고, 남는 높이는 조작부 아래에서 흡수한다.
+    /// 공간이 부족하면 고정 콘텐츠보다 두 간격이 먼저 줄어들 수 있다.
     private var portraitLayout: some View {
         VStack(spacing: 0) {
             headerSection
             gridSection
                 .layoutPriority(1)
             Spacer(minLength: 0)
+                .frame(
+                    minHeight: 0,
+                    idealHeight: Layout.gridToControlsSpacing,
+                    maxHeight: Layout.gridToControlsSpacing
+                )
             controlsSection
-            AdBannerPlaceholderView()
+            Spacer(minLength: 0)
         }
     }
 
     private var landscapeLayout: some View {
         VStack(spacing: 0) {
             headerSection
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 gridSection
                     .layoutPriority(1)
-                VStack(spacing: 12) {
+                Spacer(minLength: 0)
+                    .frame(
+                        minWidth: 0,
+                        idealWidth: Layout.gridToControlsSpacing,
+                        maxWidth: Layout.gridToControlsSpacing
+                    )
+                VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     controlsSection
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: 320)
             }
-            AdBannerPlaceholderView()
         }
     }
 
@@ -193,7 +224,7 @@ struct GameView: View {
     }
 
     private var controlsSection: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             GameToolbarView(
                 isPencilMode: viewModel.inputMode.isPencil,
                 canUndo: viewModel.canUndo,
@@ -207,6 +238,13 @@ struct GameView: View {
                 onTogglePencil: viewModel.handleTogglePencil,
                 onHint: viewModel.requestHint
             )
+
+            Spacer(minLength: 0)
+                .frame(
+                    minHeight: 0,
+                    idealHeight: Layout.toolbarToNumberPadSpacing,
+                    maxHeight: Layout.toolbarToNumberPadSpacing
+                )
 
             NumberPadView(
                 remainingCounts: viewModel.remainingCounts,
@@ -242,9 +280,10 @@ private struct GameHeaderSection: View {
         GameView(
             initialState: .preview,
             progressRepository: repository,
-            recordRepository: repository
+            recordRepository: repository,
+            numberHighlightEnabled: true
         )
-        .environment(AppSettings())
+        .environment(AppSettings.transient())
     }
 
     @MainActor
@@ -254,6 +293,7 @@ private struct GameHeaderSection: View {
         }
 
         func saveProgress(_ state: GameState) throws {}
+        func discardActiveProgresses() throws {}
         func deleteProgress(attemptID: String) throws {}
         func save(_ record: CompletedGameRecord) throws {}
         func fetchAll() throws -> [CompletedGameRecord] { [] }

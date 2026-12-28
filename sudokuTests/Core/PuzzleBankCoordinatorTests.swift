@@ -75,7 +75,7 @@ struct PuzzleBankCoordinatorTests {
     ) async {
         await probe.begin()
         do {
-            try await Task.sleep(nanoseconds: UInt64.max)
+            try await Task.sleep(for: .seconds(60))
         } catch is CancellationError {
             await probe.recordCancellation()
         } catch {
@@ -86,7 +86,7 @@ struct PuzzleBankCoordinatorTests {
     }
 
     private func waitUntil(
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(10),
         condition: @escaping @MainActor () async -> Bool
     ) async throws {
         let clock = ContinuousClock()

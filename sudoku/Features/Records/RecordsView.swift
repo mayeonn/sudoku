@@ -56,7 +56,6 @@ struct RecordsView: View {
                         DifficultyRecordsPage(projection: summary.projection(for: difficulty))
                             .padding(.horizontal, AppStyle.screenPadding)
                     }
-                    .scrollEdgeEffectStyle(.soft, for: .bottom)
                     .tag(difficulty)
                 }
             }

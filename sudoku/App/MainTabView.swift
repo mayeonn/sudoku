@@ -40,9 +40,9 @@ struct MainTabView: View {
                 NavigationStack {
                     SettingsView()
                 }
+                .accessibilityIdentifier("settings_tab")
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
         .tint(AppPalette.accent)
     }
 }
@@ -58,7 +58,7 @@ private enum AppTab: Hashable {
         puzzleFactory: { difficulty in AppPuzzleFixtures.make(difficulty: difficulty) }
     )
     .environment(AppSession())
-    .environment(AppSettings())
+    .environment(AppSettings.transient())
     .modelContainer(
         for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
         inMemory: true
