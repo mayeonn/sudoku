@@ -8,7 +8,8 @@
 // nodeLimit으로 bounded되어 무한 실행을 방지한다.
 //
 // 공개 API (모두 throwing, 6-3a):
-// - nextLogicalStep(board:) throws → SolveStep?  (5단계 힌트용 편의 API, 동일 board 재호출 시 동일 결과)
+// - nextLogicalStep(board:extraEliminations:) throws → SolveStep?  (힌트용. extraEliminations가
+//   없으면 동일 board 재호출 시 동일 결과. 적용한 후보 제거를 넘기면 다음 기법을 찾는다.)
 // - solve(board:nodeLimit:) throws → (SolveResult, Board?)
 // - countSolutions(board:upTo:nodeLimit:) throws → SolutionCount
 // - analyzeDifficulty(board:nodeLimit:) throws → DifficultyAnalysis
@@ -293,19 +294,24 @@ nonisolated enum Solver {
 
     /// 현재 보드에서 적용 가능한 가장 쉬운 논리 단계 하나를 반환한다.
     /// 5단계 힌트 시스템의 편의 API.
-    /// 주의: 동일 board를 재호출하면 동일한 step이 반환된다.
-    /// 후보 제거가 누적되지 않으므로, 전체 분석에는 analyzeDifficulty를 사용한다.
+    ///
+    /// `extraEliminations`가 비어 있으면 동일 board를 재호출할 때 동일한 step이 반환된다.
+    /// 이미 적용한 후보 제거를 넘기면 그 제거를 후보 그리드에 반영한 뒤 다음 기법을 찾는다.
+    /// 전체 분석(난이도)에는 이 API를 반복 호출하지 않고 `analyzeDifficulty`를 사용한다.
     /// 충돌(같은 행/열/박스 중복)이 있는 보드는 논리 단계를 산출하지 않고 nil을 반환한다.
     /// solve/countSolutions/analyzeDifficulty와 동일한 사전 유효성 정책을 공유해
     /// "모순 보드를 풀 수 있다"고 오보하지 않는다.
     ///
     /// 취소(6-3a): 진입 즉시 취소를 확인한다(이미 취소된 Task라면 사전 유효성 검사보다 먼저
     /// CancellationError를 던진다). 기법 탐색 경계에도 probe가 있다(SolvingState.findNextStep).
-    nonisolated static func nextLogicalStep(board: Board) throws -> SolveStep? {
+    nonisolated static func nextLogicalStep(
+        board: Board,
+        extraEliminations: [Set<Int>] = []
+    ) throws -> SolveStep? {
         try Task.checkCancellation()
         // 사전 유효성 검사: 이미 배치된 값의 충돌이 있으면 논리 단계 없음
         if !isConsistent(board: board) { return nil }
-        var state = SolvingState(board: board)
+        var state = SolvingState(board: board, extraEliminations: extraEliminations)
         return try state.findNextStep()
     }
 
@@ -619,9 +625,11 @@ private nonisolated struct SolvingState {
     var techniqueCounts: [SolveTechnique: Int] = [:]
     var highestTechnique: SolveTechnique? = nil
 
-    init(board: Board) {
+    init(board: Board, extraEliminations: [Set<Int>] = []) {
         self.board = board
-        self.candidates = CandidateGrid(board: board)
+        var grid = CandidateGrid(board: board)
+        grid.applyExtraEliminations(extraEliminations)
+        self.candidates = grid
     }
 
     // MARK: - Step 적용

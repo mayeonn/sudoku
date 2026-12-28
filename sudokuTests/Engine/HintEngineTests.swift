@@ -93,6 +93,109 @@ struct HintEngineTests {
         #expect(resolution.hintHighlight.evidenceIndices == [41, 43, 77, 79])
     }
 
+    /// 적용한 후보 제거를 넘기면 같은 X-Wing을 다시 제시하지 않는다.
+    @Test func extraEliminationsSkipAlreadyAppliedXWing() throws {
+        let board = makeBoard(
+            "200039675000060492690702831406020000102980006930600120000090260520306010069210503"
+        )
+        let (result, solvedBoard) = try Solver.solve(board: board)
+        #expect(result == .solved)
+        let solution = try #require(solvedBoard).cells.map { $0.value! }
+        let values = board.cells.map(\.value)
+        let isGiven = board.cells.map { $0.value != nil }
+
+        let firstResolution = try HintEngine.resolve(
+            values: values, isGiven: isGiven, solution: solution)
+        guard case .logical(let firstStep) = firstResolution else {
+            Issue.record("첫 논리 단계를 기대했지만 \(firstResolution)")
+            return
+        }
+        #expect(firstStep.technique == .xWing)
+        let applied = AppliedHintStep(step: firstStep)
+
+        let resolution = try HintEngine.resolve(
+            values: values, isGiven: isGiven, solution: solution, appliedSteps: [applied])
+
+        guard case .logical(let step) = resolution else {
+            Issue.record("다음 논리 단계를 기대했지만 \(resolution)")
+            return
+        }
+        #expect(
+            step.eliminations.contains { elimination in
+                (elimination.index == 50 || elimination.index == 59) && elimination.values.contains(4)
+            } == false)
+        #expect(step.eliminations.allSatisfy { Set($0.values).isSubset(of: Set($0.cellCandidates)) })
+        #expect(!step.eliminations.contains { $0.cellCandidates.contains(4) && ($0.index == 50 || $0.index == 59) })
+        // 이 다음 단계는 첫 X-Wing의 제거를 관찰하지 않으므로 provenance를 억지로 붙이지 않는다.
+        #expect(step.prerequisites.isEmpty)
+    }
+
+    /// 같은 후보를 이후 숫자 배치가 이미 지웠다면 과거 Apply 기록은 현재 결론의 원인이 아니다.
+    @Test func prerequisiteExcludesMechanicallyRedundantElimination() {
+        var cells = Array(repeating: Cell(value: nil, isGiven: false), count: 81)
+        cells[1] = Cell(value: 1, isGiven: false)
+        let current = SolveStep(
+            technique: .nakedSingle,
+            patternCells: [],
+            focusValues: [2],
+            placements: [ValuePlacement(position: CellPosition(row: 0, column: 0), value: 2)],
+            eliminations: []
+        )
+        let applied = AppliedHintStep(
+            technique: .nakedPair,
+            evidence: [],
+            constrainingHouses: [.row(0)],
+            eliminatingHouses: [.row(0)],
+            focusValues: [1, 3],
+            eliminations: [HintElimination(index: 0, values: [1], cellCandidates: [])]
+        )
+
+        #expect(HintEngine.prerequisites(for: current, board: Board(cells: cells), appliedSteps: [applied]).isEmpty)
+    }
+
+    /// 한 Apply 단계에 여러 제거가 있어도 현재 기법이 실제 관찰한 사실만 선행 근거로 전달한다.
+    @Test func prerequisiteSlicesUnrelatedEliminationsFromSameStep() throws {
+        let board = Board(cells: Array(repeating: Cell(value: nil, isGiven: false), count: 81))
+        let current = SolveStep(
+            technique: .nakedSingle,
+            patternCells: [],
+            focusValues: [2],
+            placements: [ValuePlacement(position: CellPosition(row: 0, column: 0), value: 2)],
+            eliminations: []
+        )
+        let applied = AppliedHintStep(
+            technique: .nakedPair,
+            evidence: [],
+            constrainingHouses: [.row(0)],
+            eliminatingHouses: [.row(0)],
+            focusValues: [1, 3],
+            eliminations: [
+                HintElimination(index: 0, values: [1], cellCandidates: []),
+                HintElimination(index: 1, values: [3], cellCandidates: []),
+            ]
+        )
+
+        let prerequisite = try #require(
+            HintEngine.prerequisites(for: current, board: board, appliedSteps: [applied]).first)
+        #expect(prerequisite.eliminations == [HintElimination(index: 0, values: [1], cellCandidates: [])])
+    }
+
+    /// Swordfish provenance는 선언한 세 cross line을 모두 실제 패턴에서 사용해야 한다.
+    @Test func storedSwordfishRejectsUnusedCrossLine() {
+        let step = AppliedHintStep(
+            technique: .swordfish,
+            evidence: [0, 1, 9, 10, 18, 19].map {
+                HintEvidence(index: $0, role: .pattern)
+            },
+            constrainingHouses: [.row(0), .row(1), .row(2)],
+            eliminatingHouses: [.column(0), .column(1), .column(2)],
+            focusValues: [4],
+            eliminations: [HintElimination(index: 29, values: [4], cellCandidates: [])]
+        )
+
+        #expect(!step.isStructurallyValid)
+    }
+
     // MARK: - 근거 재구성 (5-1단계)
 
     /// 브리프 관측 사례 1. R1C1 = 6이고, 1열이 8·4·2·1·3·9·5를, 1행이 7을 지운다.

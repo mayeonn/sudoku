@@ -703,6 +703,7 @@ struct GameViewModelTests {
         mutated.values[2] = 9
         mutated.selectedIndices = [80]
         mutated.pencilMarks[3] = []
+        mutated.appliedHintSteps = [Self.appliedStep(index: 3, values: [4])]
         mutated.inputMode = .normal
         mutated.mistakeCount = 3
         mutated.elapsedSeconds = 99
@@ -717,6 +718,7 @@ struct GameViewModelTests {
         #expect(mutated.values[2] == nil)
         #expect(mutated.selectedIndices == [2])
         #expect(mutated.pencilMarks[3] == [5])
+        #expect(mutated.appliedHintEliminations[3].isEmpty)
         #expect(mutated.inputMode == .pencil)
         // 누적값·종료 상태는 BoardEdit에 존재하지 않으므로 타입 경계에서 보존된다.
         #expect(mutated.mistakeCount == 3)
@@ -1091,6 +1093,37 @@ struct GameViewModelTests {
         snapshot.pencilMarks[2] = [0]
         #expect(snapshot.restoreState() == nil)
 
+        // 적용된 후보 제거가 정답 후보를 지운 상태는 이후 힌트를 건너뛰게 하므로 거부한다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        snapshot.appliedHintSteps = [
+            GameStateSnapshot.AppliedHintStepPayload(
+                Self.appliedStep(index: 2, values: [snapshot.solutionBoard[2]]))
+        ]
+        #expect(snapshot.restoreState() == nil)
+
+        // 값이 채워진 칸에는 후보 제거 상태가 남을 수 없다. 이후 erase에서 되살아나는 것을 막는다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        snapshot.appliedHintSteps = [
+            GameStateSnapshot.AppliedHintStepPayload(Self.appliedStep(index: 0, values: [2]))
+        ]
+        #expect(snapshot.restoreState() == nil)
+
+        // 적용 원장에는 후보 제거 기법만 들어간다. placement 기법을 가장한 payload는 거부한다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        var invalidAppliedStep = GameStateSnapshot.AppliedHintStepPayload(
+            Self.appliedStep(index: 2, values: [1]))
+        invalidAppliedStep.techniqueRaw = SolveTechnique.nakedSingle.rawValue
+        snapshot.appliedHintSteps = [invalidAppliedStep]
+        #expect(snapshot.restoreState() == nil)
+
+        // 기법 이름만 맞아도 패턴 칸 수 등 기법 구조가 맞지 않으면 provenance로 복원하지 않는다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        var malformedAppliedStep = GameStateSnapshot.AppliedHintStepPayload(
+            Self.appliedStep(index: 2, values: [1]))
+        malformedAppliedStep.evidence.removeLast()
+        snapshot.appliedHintSteps = [malformedAppliedStep]
+        #expect(snapshot.restoreState() == nil)
+
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
         snapshot.isGiven[2] = true
         #expect(snapshot.restoreState() == nil)
@@ -1116,7 +1149,8 @@ struct GameViewModelTests {
         snapshot.version = GameStateSnapshot.currentVersion + 1
         #expect(snapshot.restoreState() == nil)
 
-        // 출시 전 개발 포맷(errorMode를 저장하던 v6 등)은 마이그레이션하지 않고 거부한다.
+        // 현재 snapshot 타입의 직접 검증은 버전 불일치를 거부한다. 공개 v7 변환은 raw Data를
+        // 받는 `GameStateSnapshot.restore(from:)`의 버전별 codec 경계에서만 수행한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
         snapshot.version = GameStateSnapshot.currentVersion - 1
         #expect(snapshot.restoreState() == nil)
@@ -1194,6 +1228,24 @@ struct GameViewModelTests {
         let restored = try #require(try JSONDecoder().decode(GameStateSnapshot.self, from: data).restoreState())
 
         #expect(restored == state)
+    }
+
+    /// 적용한 후보 제거는 저장·복원되고, 빈 상태도 현재 출시 전 포맷에 명시적으로 기록한다.
+    @Test func snapshotRoundTripsAppliedHintSteps() throws {
+        var state = Self.state(emptyIndices: [2, 3])
+        state.appliedHintSteps = [Self.appliedStep(index: 2, values: [1, 6])]
+        let data = try JSONEncoder().encode(GameStateSnapshot(state: state))
+        let restored = try #require(
+            try JSONDecoder().decode(GameStateSnapshot.self, from: data).restoreState())
+        #expect(restored.appliedHintEliminations[2] == [1, 6])
+        #expect(restored == state)
+
+        let emptyPayload = try #require(
+            try JSONSerialization.jsonObject(
+                with: try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
+            ) as? [String: Any]
+        )
+        #expect((emptyPayload["appliedHintSteps"] as? [[String: Any]])?.isEmpty == true)
     }
 
     @Test func completionCapturesInjectedClockExactlyOnce() {
@@ -1394,6 +1446,24 @@ struct GameViewModelTests {
             solutionBoard: solution,
             isGiven: puzzle.map { $0 != nil },
             requiresGuessing: false
+        )
+    }
+
+    private static func appliedStep(index: Int, values: [Int]) -> AppliedHintStep {
+        let rowStart = (index / 9) * 9
+        let patternIndices = (rowStart..<(rowStart + 9)).filter { $0 != index }.prefix(2)
+        var focusValues = Array(Set(values)).sorted()
+        if focusValues.count == 1 {
+            focusValues.append(focusValues[0] == 9 ? 8 : 9)
+            focusValues.sort()
+        }
+        return AppliedHintStep(
+            technique: .nakedPair,
+            evidence: patternIndices.map { HintEvidence(index: $0, role: .pattern) },
+            constrainingHouses: [.row(index / 9)],
+            eliminatingHouses: [.row(index / 9)],
+            focusValues: focusValues,
+            eliminations: [HintElimination(index: index, values: values.sorted(), cellCandidates: [])]
         )
     }
 

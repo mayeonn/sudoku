@@ -25,6 +25,9 @@
 // 이라 되돌려야 정합이 맞는다(값은 비었는데 점수는 남는 중간 상태가 없어야 한다). 오답 감산을
 // 거는 mistakeCount는 "되돌리면 안 되는 누적값"이라 그대로 BoardEdit 밖에 있다 — 두 상태가
 // 서로 다른 범주에 올바르게 배치된다.
+//
+// appliedHintSteps도 보드층이다. 후보 제거 힌트 Apply가 메모와 같은 트랜잭션으로
+// 기록하고, undo가 메모만 되돌리면 솔버는 이미 지운 후보를 본 채로 다음 기법을 찾는다.
 
 import Foundation
 
@@ -34,6 +37,7 @@ import Foundation
 struct BoardEdit: Equatable {
     private let values: [Int?]
     private let pencilMarks: [Set<Int>]
+    private let appliedHintSteps: [AppliedHintStep]
     private let cellScores: [Int?]
     private let errorIndices: Set<Int>
     private let selectedIndices: Set<Int>
@@ -45,6 +49,7 @@ struct BoardEdit: Equatable {
     init(state: GameState) {
         values = state.values
         pencilMarks = state.pencilMarks
+        appliedHintSteps = state.appliedHintSteps
         cellScores = state.cellScores
         errorIndices = state.errorIndices
         selectedIndices = state.selectedIndices
@@ -60,6 +65,7 @@ struct BoardEdit: Equatable {
     func apply(to state: inout GameState) {
         state.values = values
         state.pencilMarks = pencilMarks
+        state.appliedHintSteps = appliedHintSteps
         state.cellScores = cellScores
         state.errorIndices = errorIndices
         state.selectedIndices = selectedIndices

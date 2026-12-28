@@ -117,6 +117,17 @@ nonisolated struct CandidateGrid: Sendable, Equatable {
         masks[index] &= ~removeBits
     }
 
+    /// 보드 값에서 파생한 후보에, 이미 적용한 힌트 제거를 추가로 반영한다.
+    /// `extraEliminations`가 81칸이 아니면 아무 것도 하지 않는다.
+    mutating func applyExtraEliminations(_ extraEliminations: [Set<Int>]) {
+        guard extraEliminations.count == 81 else { return }
+        for index in 0..<81 {
+            let values = extraEliminations[index]
+            guard !values.isEmpty else { continue }
+            eliminate(values: values.sorted(), at: index)
+        }
+    }
+
     /// 특정 셀에 값을 확정한다: mask를 0으로 만들고, peer에서 해당 비트를 제거한다.
     /// Board에 값을 직접 쓰지는 않는다 (SolvingState.apply가 Board+Grid 동시 갱신 책임).
     mutating func placeValue(_ value: Int, at row: Int, column: Int) {

@@ -1347,6 +1347,50 @@
         }
       }
     },
+    "hint.prerequisite.context %@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This step uses an earlier applied deduction (%1$@). %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この手順は、先に適用した論理（%1$@）を前提にしています。%2$@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 단계는 앞서 적용한 논리(%1$@)를 전제로 합니다. %2$@"
+          }
+        }
+      }
+    },
+    "hint.prerequisite.item %@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$@"
+          }
+        }
+      }
+    },
     "hint.reveal.conclusion %@ %lld": {
       "localizations": {
         "en": {

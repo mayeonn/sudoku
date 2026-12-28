@@ -1,10 +1,8 @@
 // PublicV1SnapshotFixtureTests.swift
 // sudokuTests
 //
-// 현재 codec이 public v1 JSON을 의미 변화 없이 다시 쓰는지 고정한다. 현재 포맷이 public v1인
-// 동안에만 성립하는 canonical JSON 구조 수준 검사다. 공백과 key 순서는 저장 계약이 아니다.
-// 포맷 버전이 올라가면 이 파일에는 새 현재 버전 fixture의 왕복 검사를 추가하고, public v1
-// fixture의 복원 보장은 `PublicV1MigrationRegressionTests`가 계속 소유한다.
+// 공개 v1 fixture 자체를 동결한다. 복원 보장은 `PublicV1MigrationRegressionTests`가 소유하고,
+// 현재 v8 codec의 왕복은 `CurrentSnapshotFixtureTests`가 소유한다.
 
 import Foundation
 import Testing
@@ -15,19 +13,18 @@ import Testing
 struct PublicV1SnapshotFixtureTests {
     @Test func publicV1VersionsAreFrozen() {
         #expect(GameStateSnapshot.publicV1Version == 7)
+        #expect(GameStateSnapshot.currentVersion == 8)
         #expect(AppSettingsSnapshot.publicV1Version == 2)
     }
 
     @Test(arguments: [PublicV1Fixture.activeGameState, .completedGameState])
-    func gameStateFixtureRoundTripsThroughCurrentCodec(_ fixture: PublicV1Fixture) throws {
-        #expect(GameStateSnapshot.currentVersion == GameStateSnapshot.publicV1Version)
-        let data = try fixture.data()
-        let snapshot = try JSONDecoder().decode(GameStateSnapshot.self, from: data)
-        #expect(snapshot.version == GameStateSnapshot.publicV1Version)
-
-        let restored = try #require(snapshot.restoreState())
-        let reencoded = try JSONEncoder().encode(GameStateSnapshot(state: restored))
-        #expect(try canonicalJSON(reencoded) == canonicalJSON(data))
+    func publicV1GameFixturesRemainTheReleasedV7Shape(_ fixture: PublicV1Fixture) throws {
+        let object = try #require(
+            JSONSerialization.jsonObject(with: try fixture.data()) as? [String: Any]
+        )
+        #expect(object["version"] as? Int == GameStateSnapshot.publicV1Version)
+        #expect(object["appliedHintSteps"] == nil)
+        #expect(object["appliedHintEliminations"] == nil)
     }
 
     @Test func appSettingsFixtureRoundTripsThroughCurrentCodec() throws {

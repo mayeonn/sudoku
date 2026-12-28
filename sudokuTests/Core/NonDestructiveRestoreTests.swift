@@ -18,10 +18,10 @@ struct NonDestructiveRestoreTests {
         #expect(GameStateSnapshot.restore(from: try Self.payload(state)) == .restored(state))
     }
 
-    @Test func higherAndLowerVersionsAreUnsupportedNotCorrupted() throws {
+    @Test func unknownHigherAndLowerVersionsAreUnsupportedNotCorrupted() throws {
         let state = Self.activeState(attemptID: "versioned")
         let higher = GameStateSnapshot.currentVersion + 1
-        let lower = GameStateSnapshot.currentVersion - 1
+        let lower = GameStateSnapshot.publicV1Version - 1
 
         #expect(
             GameStateSnapshot.restore(from: try Self.payload(state) { $0["version"] = higher })
@@ -60,7 +60,7 @@ struct NonDestructiveRestoreTests {
         let container = try UserDataContainer.inMemory()
         let context = container.mainContext
         let future = GameStateSnapshot.currentVersion + 1
-        let past = GameStateSnapshot.currentVersion - 1
+        let past = GameStateSnapshot.publicV1Version - 1
         // 미지원 행이 가장 최근이어도 이어하기 대상이 되지 않아야 한다.
         try insertRow("future", data: Self.payload(Self.activeState(attemptID: "future")) { $0["version"] = future }, age: 0, into: context)
         try insertRow("past", data: Self.payload(Self.activeState(attemptID: "past")) { $0["version"] = past }, age: 1, into: context)

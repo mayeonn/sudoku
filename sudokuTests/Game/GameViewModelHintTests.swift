@@ -410,13 +410,15 @@ struct GameViewModelHintTests {
 
         // 메모가 있던 칸은 지정 후보(4)만 빠진다.
         #expect(model.state.pencilMarks[50] == [7])
+        #expect(model.state.appliedHintEliminations[50].contains(4))
         // 값은 채우지 않는다.
         #expect(model.state.values[50] == nil)
         #expect(model.hintSession == nil)
 
-        // 되돌리면 지운 메모가 복원된다.
+        // 되돌리면 지운 메모와 엔진 누적이 함께 복원된다.
         model.handleUndo()
         #expect(model.state.pencilMarks[50] == [4, 7])
+        #expect(model.state.appliedHintEliminations[50].isEmpty)
         // undo는 힌트 소모와 강조를 되살리지 않는다.
         #expect(model.state.hintsUsed == 1)
         #expect(model.state.hintHighlight.isEmpty == true)
@@ -459,11 +461,61 @@ struct GameViewModelHintTests {
         #expect(model.state.values[index] == nil)
         #expect(model.hintSession == nil)
 
-        // 채움 + 제거가 한 BoardEdit이라 undo 한 번에 적용 전으로 되돌아간다.
+        #expect(model.state.appliedHintEliminations[index].isSuperset(of: removed))
+
+        // 채움 + 제거 + 엔진 기록이 한 BoardEdit이라 undo 한 번에 적용 전으로 되돌아간다.
         model.handleUndo()
         #expect(model.state.pencilMarks == before.pencilMarks)
+        #expect(model.state.appliedHintEliminations == before.appliedHintEliminations)
         // undo는 힌트 소모를 되살리지 않는다.
         #expect(model.state.hintsUsed == 1)
+    }
+
+    /// 실기기에서 관측한 Naked Pair 보드의 직접 회귀 테스트.
+    ///
+    /// 힌트 미리보기에는 R6C6의 6과 R6C9의 2가 보이지만, 미리보기는 실제 메모를 덮어
+    /// 그리므로 저장 메모에 두 숫자가 있다는 뜻은 아니다. 두 칸에 제거 대상이 빠진 부분
+    /// 메모가 있으면 예전 구현은 지울 것이 없어 Apply를 무동작으로 처리했다.
+    @Test func applyingObservedNakedPairWithPartialNotesAdvancesNextHint() async {
+        let repo = FakeHintStore()
+        var state = Self.observedNakedPairState()
+        // R6C6(index 50)에는 6이, R6C9(index 53)에는 2가 없는 부분 메모를 재현한다.
+        state.pencilMarks[50] = [3, 5]
+        state.pencilMarks[53] = [3, 5]
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
+
+        model.requestHint()
+        await model.hintTask?.value
+        guard case .logical(let first) = model.hintSession?.resolution else {
+            Issue.record("논리 단계를 기대했지만 \(String(describing: model.hintSession?.resolution))")
+            return
+        }
+        #expect(first.technique == .nakedPair)
+        #expect(first.eliminations.contains { $0.index == 50 && $0.values == [6] })
+        #expect(first.eliminations.contains { $0.index == 53 && $0.values == [2] })
+        #expect(model.hintCandidatePreview[50]?.removed == [6])
+        #expect(model.hintCandidatePreview[53]?.removed == [2])
+
+        model.handleHintApply()
+
+        #expect(model.hintSession == nil)
+        #expect(model.hintCandidatePreview.isEmpty)
+        #expect(model.state.pencilMarks[50] == [3, 5])
+        #expect(model.state.pencilMarks[53] == [3, 5])
+        #expect(model.state.appliedHintEliminations[50].contains(6))
+        #expect(model.state.appliedHintEliminations[53].contains(2))
+
+        model.requestHint()
+        await model.hintTask?.value
+        guard case .logical(let second) = model.hintSession?.resolution else {
+            Issue.record("다음 논리 단계를 기대했지만 \(String(describing: model.hintSession?.resolution))")
+            return
+        }
+        #expect(
+            second.eliminations.contains { elimination in
+                (elimination.index == 50 && elimination.values.contains(6))
+                    || (elimination.index == 53 && elimination.values.contains(2))
+            } == false)
     }
 
     // MARK: - 저장 지점
@@ -654,6 +706,24 @@ struct GameViewModelHintTests {
         let solution = solved!.cells.map { $0.value! }
         return GameState(
             puzzleID: "hint-xwing-fixture",
+            requestedDifficulty: .hard,
+            difficulty: .hard,
+            puzzleBoard: puzzle,
+            solutionBoard: solution,
+            isGiven: puzzle.map { $0 != nil },
+            requiresGuessing: false
+        )
+    }
+
+    /// 2026-10-08 실기기 스크린샷의 확정 숫자를 그대로 옮긴 Naked Pair fixture.
+    /// 첫 힌트는 R6C6의 6과 R6C9의 2를 제거한다.
+    private static func observedNakedPairState() -> GameState {
+        let raw = "402730600083014700070090034300002047057040000804170900749361050000409376030007419"
+        let solutionRaw = "492735681583614792176298534361952847957846123824173965749361258215489376638527419"
+        let puzzle: [Int?] = Array(raw).map { $0 == "0" ? nil : Int(String($0)) }
+        let solution = Array(solutionRaw).compactMap { Int(String($0)) }
+        return GameState(
+            puzzleID: "observed-naked-pair-fixture",
             requestedDifficulty: .hard,
             difficulty: .hard,
             puzzleBoard: puzzle,
