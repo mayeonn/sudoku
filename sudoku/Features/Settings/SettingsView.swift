@@ -14,41 +14,69 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
-                    sectionTitle("화면")
+                    sectionTitle("settings.section.display")
 
-                    HStack(spacing: 12) {
-                        SettingsRowLabel(
-                            systemImage: "circle.lefthalf.filled",
-                            title: "테마"
-                        )
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            SettingsRowLabel(
+                                systemImage: "circle.lefthalf.filled",
+                                title: "settings.theme"
+                            )
 
-                        Spacer(minLength: 12)
+                            Spacer(minLength: 12)
 
-                        Picker("테마", selection: $settings.theme) {
-                            ForEach(AppSettings.Theme.allCases, id: \.self) { theme in
-                                Text(theme.title)
-                                    .tag(theme)
-                                    .accessibilityIdentifier("settings_theme_\(theme.rawValue)")
+                            Picker("settings.theme", selection: $settings.theme) {
+                                ForEach(AppSettings.Theme.allCases, id: \.self) { theme in
+                                    Text(theme.title)
+                                        .tag(theme)
+                                        .accessibilityIdentifier("settings_theme_\(theme.rawValue)")
+                                }
                             }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .accessibilityIdentifier("settings_theme_picker")
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .accessibilityIdentifier("settings_theme_picker")
+                        .padding(.horizontal, AppStyle.screenPadding)
+                        .padding(.vertical, 12)
+
+                        Divider()
+                            .padding(.leading, 58)
+                            .padding(.trailing, AppStyle.screenPadding)
+
+                        Button(action: openSystemSettings) {
+                            HStack(spacing: 12) {
+                                SettingsRowLabel(
+                                    systemImage: "globe",
+                                    title: "settings.language",
+                                    subtitle: "settings.language.subtitle"
+                                )
+
+                                Spacer(minLength: 12)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, AppStyle.screenPadding)
+                        .padding(.vertical, 12)
+                        .accessibilityIdentifier("settings_language_row")
                     }
-                    .padding(.horizontal, AppStyle.screenPadding)
-                    .padding(.vertical, 12)
                     .appCard(padding: 0)
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    sectionTitle("게임")
+                    sectionTitle("settings.section.game")
 
                     VStack(spacing: 0) {
                         Toggle(isOn: errorLimitBinding) {
                             SettingsRowLabel(
                                 systemImage: "xmark.circle.fill",
-                                title: "오답 횟수 제한",
-                                subtitle: "3번의 실수 후 게임이 종료됩니다. 변경 시 진행 중인 게임이 삭제될 수 있습니다."
+                                title: "settings.mistakeLimit",
+                                subtitle: "settings.mistakeLimit.subtitle"
                             )
                         }
                         .padding(.horizontal, AppStyle.screenPadding)
@@ -62,8 +90,8 @@ struct SettingsView: View {
                         Toggle(isOn: $settings.numberHighlightEnabled) {
                             SettingsRowLabel(
                                 systemImage: "number.square.fill",
-                                title: "같은 숫자 강조",
-                                subtitle: "선택한 숫자와 같은 숫자를 함께 표시합니다."
+                                title: "settings.numberHighlight",
+                                subtitle: "settings.numberHighlight.subtitle"
                             )
                         }
                         .padding(.horizontal, AppStyle.screenPadding)
@@ -74,13 +102,13 @@ struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    sectionTitle("피드백")
+                    sectionTitle("settings.section.feedback")
 
                     Toggle(isOn: $settings.hapticEnabled) {
                         SettingsRowLabel(
                             systemImage: "iphone.radiowaves.left.and.right",
-                            title: "햅틱",
-                            subtitle: "오답과 실행할 수 없는 동작을 진동으로 알려줍니다."
+                            title: "settings.haptic",
+                            subtitle: "settings.haptic.subtitle"
                         )
                     }
                     .padding(.horizontal, AppStyle.screenPadding)
@@ -100,27 +128,27 @@ struct SettingsView: View {
         }
         .background(AppPalette.background.ignoresSafeArea())
         .accessibilityIdentifier("settings_screen")
-        .navigationTitle("설정")
+        .navigationTitle("settings.title")
         .alert(item: presentedAlertBinding) { alert in
             switch alert {
             case .discardProgress(let requestedValue):
                 return Alert(
-                    title: Text("진행 중인 게임을 삭제할까요?"),
-                    message: Text("이 설정을 변경하면 진행 중인 게임이 삭제되며 복구할 수 없습니다."),
-                    primaryButton: .destructive(Text("게임 삭제 후 변경")) {
+                    title: Text("settings.discardProgress.title"),
+                    message: Text("settings.discardProgress.message"),
+                    primaryButton: .destructive(Text("settings.discardProgress.confirm")) {
                         viewModel.confirmErrorLimitChange(
                             to: requestedValue,
                             settings: settings,
                             progressRepository: progressRepository
                         )
                     },
-                    secondaryButton: .cancel(Text("취소"), action: viewModel.dismissAlert)
+                    secondaryButton: .cancel(Text("common.cancel"), action: viewModel.dismissAlert)
                 )
             case .error(let message):
                 return Alert(
-                    title: Text("설정을 변경하지 못했습니다"),
+                    title: Text("settings.error.title"),
                     message: Text(message),
-                    dismissButton: .default(Text("확인"), action: viewModel.dismissAlert)
+                    dismissButton: .default(Text("common.ok"), action: viewModel.dismissAlert)
                 )
             }
         }
@@ -154,16 +182,23 @@ struct SettingsView: View {
         SwiftDataGameProgressRepository(context: modelContext)
     }
 
-    private func sectionTitle(_ title: String) -> some View {
+    private func sectionTitle(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(AppTypography.sectionTitle)
+    }
+
+    /// 언어는 iOS가 소유한다(10-4 (C) 결정). 앱은 자체 언어 상태를 두지 않고,
+    /// iOS 설정의 앱별 언어 화면으로 보내 사용자가 거기서 바꾸게 한다.
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 }
 
 private struct SettingsRowLabel: View {
     let systemImage: String
-    let title: String
-    var subtitle: String?
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey?
 
     var body: some View {
         HStack(spacing: 12) {

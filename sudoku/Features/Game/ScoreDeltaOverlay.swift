@@ -37,7 +37,7 @@ struct ScoreDeltaOverlay: View {
             guard let delta = Self.delta(from: newEvent) else { return }
             active = delta
             visible = false
-            withAnimation(.easeOut(duration: 0.7)) {
+            withAnimation(.easeOut(duration: 1.4)) {
                 visible = true
             }
         }

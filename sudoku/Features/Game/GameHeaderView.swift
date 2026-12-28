@@ -28,11 +28,11 @@ struct GameHeaderView: View {
 
     var body: some View {
         HStack {
-            headerItem(title: "점수", value: "\(score)")
+            headerItem(title: "game.header.score", value: "\(score)")
             Spacer()
-            headerItem(title: "실수", value: mistakeText)
+            headerItem(title: "game.header.mistakes", value: mistakeText)
             Spacer()
-            headerItem(title: "시간", value: elapsedTimeText)
+            headerItem(title: "game.header.time", value: elapsedTimeText)
         }
         .padding(.horizontal, 16)
         .padding(.top, 0)
@@ -46,7 +46,7 @@ struct GameHeaderView: View {
     }
 
     /// 제목 + 값 세로 배치.
-    private func headerItem(title: String, value: String) -> some View {
+    private func headerItem(title: LocalizedStringKey, value: String) -> some View {
         VStack(spacing: 2) {
             Text(title)
                 .font(.caption2)

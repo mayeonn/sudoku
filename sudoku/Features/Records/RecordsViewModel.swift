@@ -47,7 +47,7 @@ final class RecordsViewModel {
         do {
             loadState = .loaded(try LoadPersonalRecordsUseCase(repository: repository).execute())
         } catch {
-            loadState = .failed("기록을 불러오지 못했습니다.")
+            loadState = .failed(String(localized: "records.loadError"))
         }
     }
 }

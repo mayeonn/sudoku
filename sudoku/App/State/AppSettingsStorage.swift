@@ -6,7 +6,6 @@ struct AppSettingsSnapshot: Codable, Equatable {
     static let currentVersion = 1
 
     let version: Int
-    let languageRaw: String?
     let themeRaw: String?
     let soundEnabled: Bool?
     let hapticEnabled: Bool?
@@ -16,7 +15,6 @@ struct AppSettingsSnapshot: Codable, Equatable {
 
     init(
         version: Int = Self.currentVersion,
-        languageRaw: String?,
         themeRaw: String?,
         soundEnabled: Bool?,
         hapticEnabled: Bool?,
@@ -25,7 +23,6 @@ struct AppSettingsSnapshot: Codable, Equatable {
         numberHighlightEnabled: Bool?
     ) {
         self.version = version
-        self.languageRaw = languageRaw
         self.themeRaw = themeRaw
         self.soundEnabled = soundEnabled
         self.hapticEnabled = hapticEnabled
@@ -36,7 +33,6 @@ struct AppSettingsSnapshot: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case version
-        case languageRaw
         case themeRaw
         case soundEnabled
         case hapticEnabled
@@ -48,7 +44,6 @@ struct AppSettingsSnapshot: Codable, Equatable {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = (try? container.decode(Int.self, forKey: .version)) ?? 0
-        languageRaw = try? container.decode(String.self, forKey: .languageRaw)
         themeRaw = try? container.decode(String.self, forKey: .themeRaw)
         soundEnabled = try? container.decode(Bool.self, forKey: .soundEnabled)
         hapticEnabled = try? container.decode(Bool.self, forKey: .hapticEnabled)

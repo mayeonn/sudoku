@@ -19,11 +19,13 @@ struct ScoreCalculatorTests {
     // MARK: - 난이도별 상수
 
     @Test func ceilingRisesWithDifficulty() {
-        #expect(ScoreCalculator.baseCeiling(for: .easy) == 1124)
-        #expect(ScoreCalculator.baseCeiling(for: .normal) == 1180)
-        #expect(ScoreCalculator.baseCeiling(for: .hard) == 1240)
+        #expect(ScoreCalculator.baseCeiling(for: .easy) == 1000)
+        #expect(ScoreCalculator.baseCeiling(for: .normal) == 1300)
+        #expect(ScoreCalculator.baseCeiling(for: .hard) == 1700)
         #expect(ScoreCalculator.baseCeiling(for: .easy) < ScoreCalculator.baseCeiling(for: .normal))
         #expect(ScoreCalculator.baseCeiling(for: .normal) < ScoreCalculator.baseCeiling(for: .hard))
+        // Easy ceiling은 timeFloor보다 충분히 높아야 시간 변별이 floor에 눌리지 않는다.
+        #expect(ScoreCalculator.baseCeiling(for: .easy) > ScoreCalculator.timeFloor)
     }
 
     @Test func mistakePenaltyIsRatioOfCeiling() {
@@ -133,10 +135,10 @@ struct ScoreCalculatorTests {
 
     @Test func stateOverloadDerivesFromCellScoresAndMistakes() {
         var state = Self.emptyState(difficulty: .normal)
-        state.cellScores[0] = 1180
+        state.cellScores[0] = 1400
         state.cellScores[1] = 640
         state.mistakeCount = 1
-        let expected = 1180 + 640 - ScoreCalculator.mistakePenalty(for: .normal)
+        let expected = 1400 + 640 - ScoreCalculator.mistakePenalty(for: .normal)
         #expect(ScoreCalculator.score(for: state) == expected)
     }
 

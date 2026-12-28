@@ -43,6 +43,11 @@ struct SudokuGridView: View {
     /// 확정 숫자가 있는 셀에서는 표시하지 않는다.
     let pencilMarks: [Set<Int>]
 
+    /// 활성 후보 제거 힌트의 칸별 미리보기(5-2). 비어 있지 않은 칸은 **영속 메모 대신**
+    /// 이 미리보기를 그린다 — 유효 후보를 옅게, 제거 대상을 지워질 것으로 강조한다.
+    /// 메모가 없는 칸에서도 "무엇이 어디서 지워지는지"를 보여주기 위한 세션 표시 상태다.
+    var hintCandidatePreview: [Int: HintCandidatePreview] = [:]
+
     var rejectedIndices: Set<Int> = []
     var rejectionTick: Int = 0
 
@@ -146,11 +151,14 @@ struct SudokuGridView: View {
     @ViewBuilder
     private func cellContent(index: Int, cellSize: CGFloat) -> some View {
         if let value = values[index] {
-            Text("\(value)")
+            Text(verbatim: String(value))
                 // Dynamic Type에 맞춰 셀 크기에 비례하는 상대 폰트 사용.
                 .font(.system(size: cellSize * 0.6, weight: .regular))
                 .foregroundStyle(numberColor(index: index))
                 .minimumScaleFactor(0.5)
+        } else if let preview = hintCandidatePreview[index], !preview.candidates.isEmpty {
+            // 후보 제거 힌트 미리보기: 영속 메모 대신 유효 후보를 그리고 제거 대상을 강조한다(5-2).
+            hintPreviewGrid(preview, cellSize: cellSize)
         } else if !pencilMarks[index].isEmpty {
             pencilMarkGrid(
                 pencilMarks[index],
@@ -160,6 +168,32 @@ struct SudokuGridView: View {
                 cellSize: cellSize
             )
         }
+    }
+
+    /// 후보 제거 미리보기를 3×3 미니 그리드로 그린다(5-2).
+    /// 유효 후보는 옅게, 제거 대상은 빨간 굵은 글씨 + 취소선으로 "지워질 것"임을 보여준다.
+    private func hintPreviewGrid(
+        _ preview: HintCandidatePreview,
+        cellSize: CGFloat
+    ) -> some View {
+        let markFont = cellSize * 0.22
+        return VStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { r in
+                HStack(spacing: 0) {
+                    ForEach(0..<3, id: \.self) { c in
+                        let number = r * 3 + c + 1
+                        let isCandidate = preview.candidates.contains(number)
+                        let isRemoved = preview.removed.contains(number)
+                        Text(verbatim: isCandidate ? String(number) : " ")
+                            .font(.system(size: markFont, weight: isRemoved ? .bold : .regular))
+                            .foregroundStyle(isRemoved ? AppPalette.errorText : Color.secondary)
+                            .strikethrough(isRemoved, color: AppPalette.errorText)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+        .padding(cellSize * 0.05)
     }
 
     /// 연필 마크를 3×3 미니 그리드로 배치한다.
@@ -175,9 +209,9 @@ struct SudokuGridView: View {
                     ForEach(0..<3, id: \.self) { c in
                         let number = r * 3 + c + 1
                         let isMatch = number == highlightedNumber
-                        Text(marks.contains(number) ? "\(number)" : " ")
+                        Text(verbatim: marks.contains(number) ? String(number) : " ")
                             .font(.system(size: markFont, weight: isMatch ? .bold : .regular))
-                            .foregroundStyle(isMatch ? AppPalette.accent : Color.secondary)
+                            .foregroundStyle(isMatch ? AppPalette.pencilMarkHighlight : Color.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }

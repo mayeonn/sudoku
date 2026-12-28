@@ -20,7 +20,7 @@ enum AppPalette {
     static let sameNumberFill = adaptiveFill(
         base: { _ in .systemTeal },
         lightAlpha: 0.36,
-        darkAlpha: 0.36,
+        darkAlpha: 0.46,
         highContrastAlpha: 0.40
     )
     static let selectionFill = accent.opacity(0.24)
@@ -44,6 +44,15 @@ enum AppPalette {
         highContrastAlpha: 0.46
     )
     static let hintBorder = Color(uiColor: .systemOrange)
+
+    static let pencilMarkHighlight = Color(
+        uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor.cyan.resolvedColor(with: traits)
+            }
+            return UIColor(Color.accentColor).resolvedColor(with: traits)
+        }
+    )
     static let gridLine = Color(uiColor: .separator)
     static let gridBoxLine = adaptiveFill(
         base: { _ in .label },

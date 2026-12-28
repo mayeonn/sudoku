@@ -11,8 +11,10 @@ struct WeeklyRecordsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             RecordsSectionHeader(
-                title: "이번 주 게임",
-                subtitle: records.isEmpty ? nil : "\(records.count)개"
+                title: "records.weekly.title",
+                subtitle: records.isEmpty
+                    ? nil
+                    : String(localized: "records.weekly.count \(records.count)")
             )
 
             if records.isEmpty {
@@ -36,9 +38,9 @@ struct WeeklyRecordsSection: View {
                 .background(AppPalette.relatedFill, in: Circle())
 
             VStack(spacing: 4) {
-                Text("이번 주 기록이 아직 없어요")
+                Text("records.weekly.empty.title")
                     .font(.headline)
-                Text("게임을 완료하면 점수와 시간이 여기에 표시됩니다.")
+                Text("records.weekly.empty.subtitle")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -89,8 +91,8 @@ private struct WeeklyRecordCard: View {
             Divider()
 
             HStack(spacing: 18) {
-                Label("실수 \(record.mistakeCount)", systemImage: "xmark.circle")
-                Label("힌트 \(record.hintsUsed)", systemImage: "lightbulb")
+                Label("records.weekly.mistakes \(record.mistakeCount)", systemImage: "xmark.circle")
+                Label("records.weekly.hints \(record.hintsUsed)", systemImage: "lightbulb")
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
@@ -101,14 +103,14 @@ private struct WeeklyRecordCard: View {
 
     private var scoreMetric: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("점수")
+            Text("records.weekly.score")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text("\(record.score)")
+                Text(verbatim: String(record.score))
                     .font(.system(.title2, design: .rounded, weight: .bold))
                     .monospacedDigit()
-                Text("점")
+                Text("records.weekly.scoreUnit")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
@@ -117,7 +119,7 @@ private struct WeeklyRecordCard: View {
 
     private var elapsedTimeMetric: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("플레이 시간")
+            Text("records.weekly.playTime")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(ElapsedTimeFormatter.string(seconds: record.elapsedSeconds))
@@ -128,15 +130,13 @@ private struct WeeklyRecordCard: View {
 }
 
 private enum RecordDisplayFormatter {
+    /// 완료 시각은 사용자 locale의 관례를 따른다(날짜 순서·구분자·12/24시간제가 지역마다 다름).
+    /// 고정 포맷(`yyyy.MM.dd`)을 쓰지 않고 locale이 결정하게 둔다.
     static func completedAt(_ date: Date) -> String {
-        completedAtFormatter.string(from: date)
+        date.formatted(
+            .dateTime
+                .year().month(.twoDigits).day(.twoDigits)
+                .hour().minute()
+        )
     }
-
-    private static let completedAtFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .autoupdatingCurrent
-        formatter.dateFormat = "yyyy.MM.dd hh:mm"
-        return formatter
-    }()
 }

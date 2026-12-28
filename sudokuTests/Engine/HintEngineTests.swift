@@ -76,11 +76,12 @@ struct HintEngineTests {
         #expect(step.placements.isEmpty)
         #expect(step.focusValues == [4])
         // flat index로 변환된다: (5,5)=50, (6,5)=59
+        // cellCandidates(5-2)는 보드 의존이라 여기서 고정하지 않고 제거 대상(index/values)만 본다.
         #expect(
-            step.eliminations == [
-                HintElimination(index: 50, values: [4]),
-                HintElimination(index: 59, values: [4]),
-            ])
+            step.eliminations.map { ($0.index, $0.values) }.elementsEqual(
+                [(50, [4]), (59, [4])], by: ==))
+        // 제거되는 값은 각 칸의 유효 후보 집합에 포함돼야 한다(values ⊆ cellCandidates).
+        #expect(step.eliminations.allSatisfy { Set($0.values).isSubset(of: Set($0.cellCandidates)) })
         // 패턴 계열이므로 근거는 전부 .pattern이고 솔버의 patternCells와 1:1이다.
         #expect(step.evidenceIndices == [41, 43, 77, 79])
         #expect(step.evidence.allSatisfy { $0.role == .pattern })
@@ -243,8 +244,8 @@ struct HintEngineTests {
             placements: [],
             // 제거 대상 == 패턴 칸
             eliminations: [
-                HintElimination(index: 0, values: [7]),
-                HintElimination(index: 1, values: [8]),
+                HintElimination(index: 0, values: [7], cellCandidates: [3, 5, 7]),
+                HintElimination(index: 1, values: [8], cellCandidates: [3, 5, 8]),
             ]
         )
         let resolution = HintResolution.logical(step)

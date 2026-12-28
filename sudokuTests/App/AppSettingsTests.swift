@@ -12,7 +12,6 @@ struct AppSettingsTests {
         let storage = AppSettingsTestStorage()
         let settings = AppSettings(storage: storage)
 
-        #expect(settings.language == .korean)
         #expect(settings.theme == .system)
         #expect(settings.soundEnabled)
         #expect(settings.hapticEnabled)
@@ -35,7 +34,6 @@ struct AppSettingsTests {
         settings.theme = .system
         #expect(storage.saveCallCount == 0)
 
-        settings.language = .english
         settings.theme = .dark
         settings.soundEnabled = false
         settings.hapticEnabled = false
@@ -43,9 +41,8 @@ struct AppSettingsTests {
         settings.errorLimitEnabled = false
         settings.numberHighlightEnabled = false
 
-        #expect(storage.saveCallCount == 7)
+        #expect(storage.saveCallCount == 6)
         let restored = AppSettings(storage: storage)
-        #expect(restored.language == .english)
         #expect(restored.theme == .dark)
         #expect(!restored.soundEnabled)
         #expect(!restored.hapticEnabled)
@@ -57,7 +54,6 @@ struct AppSettingsTests {
     @Test func unknownEnumAndMissingFieldsDefaultIndependently() {
         let storage = TransientAppSettingsStorage(
             snapshot: AppSettingsSnapshot(
-                languageRaw: "future-language",
                 themeRaw: AppSettings.Theme.light.rawValue,
                 soundEnabled: false,
                 hapticEnabled: nil,
@@ -68,7 +64,6 @@ struct AppSettingsTests {
         )
 
         let settings = AppSettings(storage: storage)
-        #expect(settings.language == .korean)
         #expect(settings.theme == .light)
         #expect(!settings.soundEnabled)
         #expect(settings.hapticEnabled)
@@ -81,7 +76,6 @@ struct AppSettingsTests {
         let unsupported = AppSettingsTestStorage(
             snapshot: AppSettingsSnapshot(
                 version: 99,
-                languageRaw: AppSettings.Language.english.rawValue,
                 themeRaw: AppSettings.Theme.dark.rawValue,
                 soundEnabled: false,
                 hapticEnabled: false,
@@ -98,7 +92,7 @@ struct AppSettingsTests {
         let failing = AppSettingsTestStorage()
         failing.loadError = AppSettingsTestError.forced
         let failedSettings = AppSettings(storage: failing)
-        #expect(failedSettings.language == .korean)
+        #expect(failedSettings.theme == .system)
         #expect(failing.saveCallCount == 0)
     }
 
@@ -125,7 +119,6 @@ struct AppSettingsTests {
         let storage = UserDefaultsAppSettingsStorage(userDefaults: defaults)
 
         let settings = AppSettings(storage: storage)
-        settings.language = .english
         settings.theme = .dark
         settings.soundEnabled = false
         #expect(AppSettings(storage: storage).theme == .dark)
@@ -133,7 +126,6 @@ struct AppSettingsTests {
         let partiallyInvalidJSON = """
             {
               "version": 1,
-              "languageRaw": "english",
               "themeRaw": "light",
               "soundEnabled": "invalid",
               "hapticEnabled": false,
@@ -146,7 +138,6 @@ struct AppSettingsTests {
         defaults.set(Data(partiallyInvalidJSON.utf8), forKey: UserDefaultsAppSettingsStorage.storageKey)
 
         let partiallyRecovered = AppSettings(storage: storage)
-        #expect(partiallyRecovered.language == .english)
         #expect(partiallyRecovered.theme == .light)
         #expect(partiallyRecovered.soundEnabled)
         #expect(!partiallyRecovered.hapticEnabled)
@@ -164,7 +155,6 @@ struct AppSettingsTests {
             storage: UserDefaultsAppSettingsStorage(userDefaults: defaults)
         )
 
-        #expect(settings.language == .korean)
         #expect(settings.theme == .system)
         #expect(settings.soundEnabled)
         #expect(settings.hapticEnabled)

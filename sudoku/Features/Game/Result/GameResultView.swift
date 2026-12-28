@@ -35,10 +35,10 @@ struct GameResultView: View {
 
                 if case .completed(let finalScore) = result.outcome {
                     VStack(spacing: 6) {
-                        Text("최종 점수")
+                        Text("result.finalScore")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        Text("\(finalScore.formatted())점")
+                        Text("score.value \(finalScore)")
                             .font(.largeTitle.bold().monospacedDigit())
                             .foregroundStyle(AppPalette.accent)
                             .accessibilityIdentifier("game_result_score")
@@ -49,26 +49,26 @@ struct GameResultView: View {
 
                 VStack(spacing: 0) {
                     summaryRow(
-                        title: "난이도",
+                        title: "result.difficulty",
                         value: result.difficulty.presentation.title,
                         identifier: "game_result_difficulty"
                     )
                     Divider().padding(.leading, 16)
                     summaryRow(
-                        title: "플레이 시간",
+                        title: "result.time",
                         value: result.elapsedTimeText,
                         identifier: "game_result_time"
                     )
                     Divider().padding(.leading, 16)
                     summaryRow(
-                        title: "실수",
+                        title: "result.mistakes",
                         value: result.mistakeText,
                         identifier: "game_result_mistakes"
                     )
                     if case .completed = result.outcome {
                         Divider().padding(.leading, 16)
                         summaryRow(
-                            title: "힌트",
+                            title: "result.hints",
                             value: "\(result.hintCount)",
                             identifier: "game_result_hints"
                         )
@@ -86,7 +86,7 @@ struct GameResultView: View {
                 }
 
                 Button(action: onExit) {
-                    Text("홈으로")
+                    Text("result.goHome")
                         .font(AppTypography.primaryAction)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
@@ -97,7 +97,7 @@ struct GameResultView: View {
 
                 if case .completed = result.outcome {
                     Button(action: onStartNewGame) {
-                        Text("새로하기")
+                        Text("result.newGame")
                             .font(AppTypography.primaryAction)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -118,24 +118,24 @@ struct GameResultView: View {
         .accessibilityIdentifier("game_result")
     }
 
-    private var title: String {
+    private var title: LocalizedStringResource {
         switch result.outcome {
         case .completed:
-            return "퍼즐을 완성했어요"
+            return "result.title.completed"
         case .failed:
-            return "게임이 종료되었어요"
+            return "result.title.failed"
         }
     }
 
-    private var message: String {
+    private var message: LocalizedStringResource {
         switch result.outcome {
         case .completed:
-            return "퍼즐을 끝까지 완성했습니다."
+            return "result.message.completed"
         case .failed:
             if let mistakeLimit = result.mistakeLimit {
-                return "실수 \(mistakeLimit)회로 게임이 종료되었습니다."
+                return "result.message.failed.limit \(mistakeLimit)"
             }
-            return "오답 제한에 도달해 게임이 종료되었습니다."
+            return "result.message.failed.generic"
         }
     }
 
@@ -167,7 +167,7 @@ struct GameResultView: View {
         }
     }
 
-    private func summaryRow(title: String, value: String, identifier: String) -> some View {
+    private func summaryRow(title: LocalizedStringKey, value: String, identifier: String) -> some View {
         HStack(spacing: 16) {
             Text(title)
                 .foregroundStyle(.secondary)

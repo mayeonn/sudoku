@@ -390,11 +390,11 @@ struct GameViewModelHintTests {
     }
 
     /// elimination 기법: 값을 채우지 않고 플레이어의 기존 메모에서 지정 후보만 지운다.
-    @Test func applyingEliminationOnlyRemovesExistingPencilMarks() async {
+    /// elimination 기법 적용(5-2): 메모가 **있는** 칸은 지정 후보만 지우고, 값은 채우지 않는다.
+    @Test func applyingEliminationRemovesFromExistingPencilMarks() async {
         let repo = FakeHintRepository()
         var state = Self.xWingState()
         state.pencilMarks[50] = [4, 7]
-        // 59번 칸에는 메모를 적어두지 않았다 → 새로 만들지 않는다.
         let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.requestHint()
@@ -408,11 +408,10 @@ struct GameViewModelHintTests {
 
         model.handleHintApply()
 
+        // 메모가 있던 칸은 지정 후보(4)만 빠진다.
         #expect(model.state.pencilMarks[50] == [7])
-        #expect(model.state.pencilMarks[59].isEmpty == true)
         // 값은 채우지 않는다.
         #expect(model.state.values[50] == nil)
-        #expect(model.state.values[59] == nil)
         #expect(model.hintSession == nil)
 
         // 되돌리면 지운 메모가 복원된다.
@@ -423,9 +422,11 @@ struct GameViewModelHintTests {
         #expect(model.state.hintHighlight.isEmpty == true)
     }
 
-    /// 지울 메모가 없는 elimination 기법은 "적용"을 비활성화하고 undo 항목도 쌓지 않는다.
-    @Test func eliminationWithoutPencilMarksCannotBeApplied() async {
+    /// 5-2: 메모가 **없는** 제거 대상 칸도 적용할 수 있다. 적용하면 그 칸의 유효 후보를 먼저
+    /// 채운 뒤 지정 후보를 지운다(객관적 사실을 드러낼 뿐 플레이어 추론을 대신하지 않는다).
+    @Test func applyingEliminationFillsEmptyCellWithCandidatesThenRemoves() async {
         let repo = FakeHintRepository()
+        // 어떤 칸에도 메모를 적지 않았다.
         let model = GameViewModel(initialState: Self.xWingState(), progressRepository: repo, recordRepository: repo)
 
         model.requestHint()
@@ -435,15 +436,34 @@ struct GameViewModelHintTests {
             return
         }
         #expect(!step.isPlacement)
-        #expect(!model.canApplyHint)
+        // 메모가 없어도 적용 가능하다(이전 "적용 불가" 계약을 5-2가 대체).
+        #expect(model.canApplyHint)
+
+        // 제거 대상 칸 하나와 그 칸에서 지워지는 값·유효 후보를 집는다.
+        guard let elimination = step.eliminations.first else {
+            Issue.record("elimination을 기대했지만 비어 있다")
+            return
+        }
+        let index = elimination.index
+        let removed = Set(elimination.values)
+        let candidates = Set(elimination.cellCandidates)
+        #expect(!candidates.isEmpty)
+        #expect(removed.isSubset(of: candidates))
 
         let before = model.state
-        model.handleHintApply()  // 무동작.
-        #expect(model.state == before)
-        #expect(model.hintSession != nil)
+        model.handleHintApply()
 
-        model.dismissHint()
-        #expect(!model.canUndo)
+        // 빈 칸이 유효 후보로 채워진 뒤 제거 대상만 빠진 상태가 된다.
+        #expect(model.state.pencilMarks[index] == candidates.subtracting(removed))
+        // 값은 채우지 않는다.
+        #expect(model.state.values[index] == nil)
+        #expect(model.hintSession == nil)
+
+        // 채움 + 제거가 한 BoardEdit이라 undo 한 번에 적용 전으로 되돌아간다.
+        model.handleUndo()
+        #expect(model.state.pencilMarks == before.pencilMarks)
+        // undo는 힌트 소모를 되살리지 않는다.
+        #expect(model.state.hintsUsed == 1)
     }
 
     // MARK: - 저장 지점
@@ -558,8 +578,9 @@ struct GameViewModelHintTests {
 
         #expect(bare.hintSession?.resolution == withMarks.hintSession?.resolution)
         #expect(bare.state.hintHighlight == withMarks.state.hintHighlight)
-        // 메모 유무는 '적용' 가능 여부만 가른다(결론 B).
-        #expect(!bare.canApplyHint)
+        // 5-2: 메모 유무와 무관하게 둘 다 적용 가능하다(메모 없는 칸은 적용 시 유효 후보를
+        // 채운 뒤 지운다). 메모는 여전히 '결정'에 영향을 주지 않는다 — 위 resolution 동일성이 보장.
+        #expect(bare.canApplyHint)
         #expect(withMarks.canApplyHint)
     }
 

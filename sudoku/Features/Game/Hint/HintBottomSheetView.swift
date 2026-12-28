@@ -9,8 +9,8 @@
 // - 표시에 필요한 값만 주입받고 동작은 콜백으로 상위에 올린다.
 // - 힌트 소모/적용/페이지 전이 규칙은 GameViewModel이 소유한다.
 //   이 뷰는 page를 값으로 받아 그리기만 하며 스스로 페이지 상태를 갖지 않는다.
-// - 문안 조립은 HintTechniqueCopy 순수 함수에 위임한다. 언어는 상위(GameView)가
-//   AppSettings.language에서 주입한다.
+// - 문안 조립은 HintTechniqueCopy 순수 함수에 위임한다. 언어는 iOS가 소유하므로(10-4 (C))
+//   주입하지 않는다 — HintTechniqueCopy의 String(localized:)가 번들 locale을 따른다.
 
 import SwiftUI
 
@@ -23,9 +23,6 @@ struct HintBottomSheetView: View {
 
     /// 현재 페이지(표시용). 전이는 onNext/onBack 콜백으로 상위가 결정한다.
     let page: HintPage
-
-    /// 표시 언어. 10단계에서 리소스 체계로 바뀌어도 이 주입 경계는 유지된다.
-    let language: AppSettings.Language
 
     /// 적용 가능 여부(표시용). false면 "적용" 버튼을 비활성화하고 안내를 띄운다.
     /// 후보 제거 기법인데 플레이어가 지울 메모를 적어두지 않은 경우가 여기 해당한다.
@@ -69,19 +66,19 @@ struct HintBottomSheetView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hint_principle")
         case .evidence:
-            Text(HintTechniqueCopy.evidence(for: resolution, language: language))
+            Text(HintTechniqueCopy.evidence(for: resolution))
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hint_evidence")
         case .conclusion:
-            Text(HintTechniqueCopy.conclusion(for: resolution, language: language))
+            Text(HintTechniqueCopy.conclusion(for: resolution))
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hint_conclusion")
             Text(
                 canApply
-                    ? HintTechniqueCopy.applyDescription(for: resolution, language: language)
-                    : HintTechniqueCopy.applyUnavailableNote(language: language)
+                    ? HintTechniqueCopy.applyDescription(for: resolution)
+                    : HintTechniqueCopy.applyUnavailableNote()
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -96,7 +93,7 @@ struct HintBottomSheetView: View {
         HStack(spacing: 12) {
             if canGoBack {
                 Button(action: onBack) {
-                    Text(HintTechniqueCopy.backAction(language: language))
+                    Text(HintTechniqueCopy.backAction())
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -104,7 +101,7 @@ struct HintBottomSheetView: View {
             }
             if page == .conclusion {
                 Button(action: onApply) {
-                    Text(HintTechniqueCopy.applyAction(language: language))
+                    Text(HintTechniqueCopy.applyAction())
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -112,7 +109,7 @@ struct HintBottomSheetView: View {
                 .accessibilityIdentifier("hint_apply")
             } else {
                 Button(action: onNext) {
-                    Text(HintTechniqueCopy.nextAction(language: language))
+                    Text(HintTechniqueCopy.nextAction())
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -147,18 +144,18 @@ struct HintBottomSheetView: View {
     private var title: String {
         switch resolution {
         case .logical(let step):
-            return HintTechniqueCopy.title(for: step.technique, language: language)
+            return HintTechniqueCopy.title(for: step.technique)
         case .reveal, .unavailable:
-            return HintTechniqueCopy.revealTitle(language: language)
+            return HintTechniqueCopy.revealTitle()
         }
     }
 
     private var principle: String {
         switch resolution {
         case .logical(let step):
-            return HintTechniqueCopy.principle(for: step.technique, language: language)
+            return HintTechniqueCopy.principle(for: step.technique)
         case .reveal, .unavailable:
-            return HintTechniqueCopy.revealPrinciple(language: language)
+            return HintTechniqueCopy.revealPrinciple()
         }
     }
 }
@@ -178,8 +175,7 @@ struct HintBottomSheetView: View {
                 eliminations: []
             )
         ),
-        page: .principle,
-        language: .korean
+        page: .principle
     )
 }
 
@@ -207,7 +203,6 @@ struct HintBottomSheetView: View {
             )
         ),
         page: .evidence,
-        language: .korean,
         canGoBack: true
     )
 }
@@ -226,13 +221,12 @@ struct HintBottomSheetView: View {
                 focusValues: [3, 5],
                 placements: [],
                 eliminations: [
-                    HintElimination(index: 2, values: [3]),
-                    HintElimination(index: 4, values: [3, 5]),
+                    HintElimination(index: 2, values: [3], cellCandidates: [3, 7]),
+                    HintElimination(index: 4, values: [3, 5], cellCandidates: [3, 5, 8]),
                 ]
             )
         ),
         page: .conclusion,
-        language: .korean,
         canApply: false,
         canGoBack: true
     )
@@ -242,7 +236,6 @@ struct HintBottomSheetView: View {
     HintBottomSheetView(
         resolution: .reveal(HintReveal(index: 20, value: 4)),
         page: .conclusion,
-        language: .english,
         canGoBack: true
     )
 }

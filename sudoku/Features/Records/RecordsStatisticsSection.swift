@@ -9,29 +9,32 @@ struct RecordsStatisticsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            RecordsSectionHeader(title: "전체 기록", subtitle: "누적")
+            RecordsSectionHeader(
+                title: "records.statistics.title",
+                subtitle: String(localized: "records.statistics.subtitle")
+            )
             completionCard
 
             LazyVGrid(columns: metricColumns, spacing: 12) {
                 statisticTile(
-                    "평균 점수",
+                    "records.statistics.averageScore",
                     value: statistics.averageScore.map(averageScore) ?? "-",
                     systemImage: "chart.line.uptrend.xyaxis"
                 )
                 statisticTile(
-                    "최고 점수",
+                    "records.statistics.highestScore",
                     value: statistics.highestScore.map { String($0) } ?? "-",
                     systemImage: "trophy.fill"
                 )
                 statisticTile(
-                    "평균 시간",
+                    "records.statistics.averageTime",
                     value: statistics.averageElapsedSeconds.map {
                         ElapsedTimeFormatter.string(seconds: Int($0.rounded()))
                     } ?? "-",
                     systemImage: "clock"
                 )
                 statisticTile(
-                    "최고 시간",
+                    "records.statistics.fastestTime",
                     value: statistics.fastestElapsedSeconds.map {
                         ElapsedTimeFormatter.string(seconds: $0)
                     } ?? "-",
@@ -58,10 +61,10 @@ struct RecordsStatisticsSection: View {
                 .background(AppPalette.relatedFill, in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("완료한 게임")
+                Text("records.statistics.completedGames")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text("\(statistics.completionCount)판")
+                Text("records.statistics.completionCount \(statistics.completionCount)")
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .contentTransition(.numericText())
             }
@@ -78,7 +81,9 @@ struct RecordsStatisticsSection: View {
         .appCard()
     }
 
-    private func statisticTile(_ title: String, value: String, systemImage: String) -> some View {
+    private func statisticTile(_ title: LocalizedStringKey, value: String, systemImage: String)
+        -> some View
+    {
         VStack(alignment: .leading, spacing: 12) {
             Image(systemName: systemImage)
                 .font(.subheadline.weight(.semibold))

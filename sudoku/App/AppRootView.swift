@@ -60,13 +60,13 @@ struct AppRootView: View {
         guard !isUITesting, bankCoordinator == nil else { return }
         let coordinator = PuzzleBankCoordinator(container: modelContext.container)
         guard let bundle = Self.loadBundledPuzzleBank() else {
-            bankSetupErrorMessage = "퍼즐 데이터를 불러오지 못했습니다."
+            bankSetupErrorMessage = String(localized: "bank.error.loadFailed")
             return
         }
         do {
             try coordinator.importBundleIfNeeded(bundle: bundle)
         } catch {
-            bankSetupErrorMessage = "퍼즐 데이터를 준비하지 못했습니다."
+            bankSetupErrorMessage = String(localized: "bank.error.setupFailed")
             return
         }
         bankCoordinator = coordinator

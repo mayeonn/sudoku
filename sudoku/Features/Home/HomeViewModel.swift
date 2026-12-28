@@ -75,7 +75,7 @@ final class HomeViewModel {
             progressLoadErrorMessage = nil
         } catch {
             // A transient read failure must not erase a previously verified Continue target.
-            progressLoadErrorMessage = "저장된 게임을 불러오지 못했습니다."
+            progressLoadErrorMessage = String(localized: "home.error.progressLoadFailed")
         }
 
         do {
@@ -195,14 +195,14 @@ final class HomeViewModel {
                 isDifficultySheetPresented = false
                 result = "ready"
             } catch {
-                newGameErrorMessage = "새 게임을 저장하지 못했습니다."
+                newGameErrorMessage = String(localized: "home.error.newGameSaveFailed")
                 result = "failed"
             }
         case .unavailable:
-            newGameErrorMessage = "잠시 후 다시 시도해 주세요. 새 퍼즐을 준비하고 있습니다."
+            newGameErrorMessage = String(localized: "home.error.newGameUnavailable")
             result = "unavailable"
         case .failed:
-            newGameErrorMessage = "새 게임을 준비하지 못했습니다."
+            newGameErrorMessage = String(localized: "home.error.newGamePrepareFailed")
             result = "failed"
         case .cancelled:
             result = "cancelled"

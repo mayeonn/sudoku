@@ -26,7 +26,7 @@ struct GameFlowView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("닫기", systemImage: "xmark", action: session.dismissGame)
+                    Button("common.close", systemImage: "xmark", action: session.dismissGame)
                         .accessibilityIdentifier("dismiss_game")
                 }
             }

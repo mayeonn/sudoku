@@ -75,7 +75,7 @@ private struct AppPalettePreview: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(AppPalette.cardSurface)
                 .overlay {
-                    Text("Aa")
+                    Text(verbatim: "Aa")
                         .font(.headline)
                         .foregroundStyle(color)
                 }

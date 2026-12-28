@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 @MainActor
@@ -36,7 +37,7 @@ final class SettingsViewModel {
             }
         } catch {
             presentedAlert = .error(
-                message: "저장된 게임을 확인하지 못했습니다. 설정은 변경되지 않았습니다."
+                message: String(localized: "settings.error.loadFailed")
             )
         }
     }
@@ -52,7 +53,7 @@ final class SettingsViewModel {
             settings.errorLimitEnabled = requestedValue
         } catch {
             presentedAlert = .error(
-                message: "진행 중인 게임을 삭제하지 못했습니다. 설정은 변경되지 않았습니다."
+                message: String(localized: "settings.error.discardFailed")
             )
         }
     }

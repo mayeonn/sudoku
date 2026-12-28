@@ -138,11 +138,10 @@ extension GameState {
     /// 9단계 광고 보상 힌트는 이 상수를 바꾸지 않고 `earnedHints` 같은 별도 누적값을
     /// remaining 계산식에 더하는 방식으로 흡수한다.
     ///
-    /// **임시 값**: 힌트 근거 제시(5-1단계)를 실기기에서 반복 확인하려고 1 → 5로 올렸다.
-    /// 확정 정책은 판당 1개이므로 검증이 끝나면 1로 되돌린다.
+    /// 판당 무료 힌트 지급량(출시 확정값). 5-1 검증 때 개발 편의로 5까지 올렸다가 2로 확정했다.
     /// 이 상수에 의존하는 테스트는 값을 하드코딩하지 않고 `GameState.freeHintAllowance`를
-    /// 기준으로 단정하므로, 되돌릴 때 테스트를 함께 고칠 필요는 없다.
-    static let freeHintAllowance = 5
+    /// 기준으로 단정하므로, 값을 바꿀 때 테스트를 함께 고칠 필요는 없다.
+    static let freeHintAllowance = 2
 
     /// 지금 쓸 수 있는 무료 힌트 수. 툴바 배지에 그대로 표시된다.
     var remainingFreeHints: Int {

@@ -158,9 +158,9 @@ private struct NumberPadButton: View {
     /// 숫자와 남은 개수를 담은 버튼 내용. 고정된 숫자는 테두리로 강조한다.
     private var label: some View {
         VStack(spacing: 2) {
-            Text("\(number)")
+            Text(verbatim: String(number))
                 .font(.title2.weight(.semibold))
-            Text("\(max(remaining, 0))")
+            Text(verbatim: String(max(remaining, 0)))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 // UI 테스트가 입력 반영을 이 값의 변화로 확인한다.

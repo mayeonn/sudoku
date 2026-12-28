@@ -3,9 +3,9 @@ import Observation
 @MainActor
 @Observable
 final class AppSettings {
-    var language: Language {
-        didSet { persistIfChanged(from: oldValue, to: language) }
-    }
+    // 언어는 앱이 소유하지 않는다(10-4 (C) 결정). iOS 13+의 앱별 언어 설정이 번들 locale을
+    // 결정하고, `Text`·`String(localized:)`가 모두 그 locale을 따른다. 앱 내 언어 상태·override를
+    // 두면 "앱이 아는 언어"와 "번들이 쓰는 언어" 두 소스가 생겨 어긋나므로 두지 않는다.
     var theme: Theme {
         didSet { persistIfChanged(from: oldValue, to: theme) }
     }
@@ -38,7 +38,6 @@ final class AppSettings {
             snapshot = nil
         }
 
-        language = snapshot.flatMap { Language(rawValue: $0.languageRaw ?? "") } ?? .korean
         theme = snapshot.flatMap { Theme(rawValue: $0.themeRaw ?? "") } ?? .system
         soundEnabled = snapshot?.soundEnabled ?? true
         hapticEnabled = snapshot?.hapticEnabled ?? true
@@ -49,11 +48,6 @@ final class AppSettings {
 
     static func transient() -> AppSettings {
         AppSettings(storage: TransientAppSettingsStorage())
-    }
-
-    enum Language: String, Codable, CaseIterable {
-        case korean
-        case english
     }
 
     enum Theme: String, Codable, CaseIterable {
@@ -74,7 +68,6 @@ final class AppSettings {
 
     private var snapshot: AppSettingsSnapshot {
         AppSettingsSnapshot(
-            languageRaw: language.rawValue,
             themeRaw: theme.rawValue,
             soundEnabled: soundEnabled,
             hapticEnabled: hapticEnabled,
