@@ -16,20 +16,20 @@ struct RecordsView: View {
 
             switch viewModel.loadState {
             case .loading:
-                ProgressView("기록 불러오는 중")
+                ProgressView("records.loading")
             case .failed(let message):
                 ContentUnavailableView {
-                    Label("기록을 불러올 수 없습니다", systemImage: "exclamationmark.triangle")
+                    Label("records.loadFailed", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("다시 시도", action: viewModel.refresh)
+                    Button("records.retry", action: viewModel.refresh)
                 }
             case .loaded(let summary):
                 recordsContent(summary)
             }
         }
-        .navigationTitle("내 기록")
+        .navigationTitle("records.title")
         .task { start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { viewModel.sceneBecameActive() }
@@ -38,7 +38,7 @@ struct RecordsView: View {
 
     private func recordsContent(_ summary: PersonalRecordsSummary) -> some View {
         VStack(spacing: 0) {
-            Picker("난이도", selection: $selectedDifficulty) {
+            Picker("records.difficulty", selection: $selectedDifficulty) {
                 ForEach(Difficulty.allCases) { difficulty in
                     Text(difficulty.presentation.title)
                         .tag(difficulty)

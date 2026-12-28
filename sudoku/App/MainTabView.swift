@@ -19,7 +19,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("홈", systemImage: "house", value: AppTab.home) {
+            Tab("tab.home", systemImage: "house", value: AppTab.home) {
                 NavigationStack {
                     HomeView(
                         puzzleFactory: puzzleFactory,
@@ -29,14 +29,14 @@ struct MainTabView: View {
                 }
             }
 
-            Tab("내 기록", systemImage: "chart.bar", value: AppTab.records) {
+            Tab("tab.records", systemImage: "chart.bar", value: AppTab.records) {
                 NavigationStack {
                     RecordsView()
                 }
                 .accessibilityIdentifier("records_tab")
             }
 
-            Tab("설정", systemImage: "gearshape", value: AppTab.settings) {
+            Tab("tab.settings", systemImage: "gearshape", value: AppTab.settings) {
                 NavigationStack {
                     SettingsView()
                 }

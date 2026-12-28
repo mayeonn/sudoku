@@ -127,6 +127,9 @@ echo "==> derived data: $DERIVED_DATA_PATH"
 
 echo "==> timeout: ${TEST_TIMEOUT_SECONDS}s"
 
+echo "==> localization catalog"
+python3 "$ROOT_DIR/scripts/gen_localizable.py" --check
+
 if [[ "$MODE" == "build" ]]; then
   run_with_timeout xcodebuild \
     "${common_args[@]}" \

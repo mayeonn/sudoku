@@ -213,7 +213,8 @@ struct HomeViewModelTests {
         #expect(progressRepository.replaceCallCount == 1)
         #expect(viewModel.restorableProgress?.puzzleID == "active")
         #expect(viewModel.preparedGameState == nil)
-        #expect(viewModel.newGameErrorMessage == "새 게임을 저장하지 못했습니다.")
+        // 문안은 현지화 키로 해석된다(10-4). 특정 언어 리터럴 대신 해석 결과와 비교한다.
+        #expect(viewModel.newGameErrorMessage == String(localized: "home.error.newGameSaveFailed"))
     }
 
     @Test func dismissingSheetCancelsPreparationAndPreservesExistingContinueTarget() async throws {

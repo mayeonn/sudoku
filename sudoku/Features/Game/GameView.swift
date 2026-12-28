@@ -83,6 +83,11 @@ struct GameView: View {
                         ScoreDeltaOverlay(event: viewModel.gameplayFeedback)
                             .padding(.top, 44)
                     }
+                    // 힌트 제공 불가(unavailable) 중립 토스트(5-2). 힌트는 차감되지 않는다.
+                    .overlay(alignment: .top) {
+                        HintToastOverlay(tick: viewModel.hintUnavailableTick)
+                            .padding(.top, 44)
+                    }
                 }
             }
         }
@@ -113,7 +118,6 @@ struct GameView: View {
                     HintBottomSheetView(
                         resolution: session.resolution,
                         page: session.page,
-                        language: settings.language,
                         canApply: canApplyHint,
                         canGoBack: session.canGoBack,
                         onNext: viewModel.handleHintNext,
@@ -222,6 +226,7 @@ struct GameView: View {
             pencilMarkHighlight: viewModel.pencilMarkHighlight,
             renderStates: viewModel.renderStates,
             pencilMarks: viewModel.pencilMarks,
+            hintCandidatePreview: viewModel.hintCandidatePreview,
             rejectedIndices: viewModel.rejectedPencilInput.indices,
             rejectionTick: viewModel.rejectedPencilInput.tick,
             onTap: viewModel.handleTap(index:),

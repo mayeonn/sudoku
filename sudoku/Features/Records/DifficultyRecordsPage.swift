@@ -26,7 +26,9 @@ struct DifficultyRecordsPage: View {
 }
 
 struct RecordsSectionHeader: View {
-    let title: String
+    let title: LocalizedStringKey
+    /// 부제는 이미 완성된 문자열이다. 복수형 수치("3 games")는 호출부가 `String(localized:)`로
+    /// 개수를 넣어 만들고, 누적 같은 고정 라벨은 키를 넘기지 않고 완성 문자열로 전달한다.
     var subtitle: String?
 
     var body: some View {

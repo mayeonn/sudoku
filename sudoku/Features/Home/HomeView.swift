@@ -34,15 +34,12 @@ struct HomeView: View {
                         .font(.title2)
                         .foregroundStyle(AppPalette.accent)
                         .padding(.bottom, 4)
-                    Text("전체 최고 점수")
+                    Text("home.highestScore")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Text(
-                        viewModel.didFailHighestScore
-                            ? "불러오기 실패" : viewModel.highestScore.map { String($0) } ?? "-"
-                    )
-                    .font(.title2.bold())
-                    .accessibilityIdentifier("home_highest_score")
+                    highestScoreText
+                        .font(.title2.bold())
+                        .accessibilityIdentifier("home_highest_score")
                 }
                 .frame(maxWidth: .infinity)
                 .appCard()
@@ -55,7 +52,7 @@ struct HomeView: View {
                         session.presentGame(restorableProgress)
                     } label: {
                         VStack(spacing: 5) {
-                            Text("계속하기")
+                            Text("home.continue")
                                 .font(AppTypography.primaryAction)
 
                             HStack(spacing: 16) {
@@ -77,7 +74,9 @@ struct HomeView: View {
                     .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
                     .padding(.horizontal, 40)
                     .accessibilityLabel(
-                        "계속하기, \(restorableProgress.requestedDifficulty.presentation.title), 진행 시간 \(ElapsedTimeFormatter.string(seconds: restorableProgress.elapsedSeconds))"
+                        Text(
+                            "home.continue.a11y \(restorableProgress.requestedDifficulty.presentation.title) \(ElapsedTimeFormatter.string(seconds: restorableProgress.elapsedSeconds))"
+                        )
                     )
                     .accessibilityIdentifier("continue_game")
                 }
@@ -87,7 +86,7 @@ struct HomeView: View {
                         Text(message)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("다시 시도", action: viewModel.refresh)
+                        Button("common.retry", action: viewModel.refresh)
                     }
                     .font(.footnote)
                     .padding(.horizontal, 40)
@@ -100,7 +99,7 @@ struct HomeView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         if let onRetryBankSetup {
-                            Button("다시 시도", action: onRetryBankSetup)
+                            Button("common.retry", action: onRetryBankSetup)
                         }
                     }
                     .font(.footnote)
@@ -110,7 +109,7 @@ struct HomeView: View {
                 Button {
                     viewModel.presentDifficultySheet()
                 } label: {
-                    Text("새 게임")
+                    Text("home.newGame")
                         .font(AppTypography.primaryAction)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
@@ -127,7 +126,7 @@ struct HomeView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(AppPalette.background.ignoresSafeArea())
-        .navigationTitle("Sudoku")
+        .navigationTitle(Text(verbatim: "Sudoku"))
         .task(id: persistenceMembership) {
             start()
         }
@@ -162,6 +161,18 @@ struct HomeView: View {
         }
     }
 
+    // `@ViewBuilder`를 쓰면 분기가 `_ConditionalContent`가 되어 선언한 `Text` 타입과 어긋난다.
+    // 세 분기가 모두 `Text`이므로 명시적 return으로 `Text`를 유지한다(호출부가 Text 전용 수식어를 쓴다).
+    private var highestScoreText: Text {
+        if viewModel.didFailHighestScore {
+            return Text("home.highestScore.loadFailed")
+        } else if let score = viewModel.highestScore {
+            return Text(verbatim: String(score))
+        } else {
+            return Text(verbatim: "-")
+        }
+    }
+
     private var difficultySheetBinding: Binding<Bool> {
         Binding(
             get: { viewModel.isDifficultySheetPresented },
@@ -174,9 +185,9 @@ struct HomeView: View {
     private var difficultySheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("난이도 선택")
+                Text("home.difficulty.title")
                     .font(.title3.weight(.bold))
-                Text("새 게임에서 사용할 난이도를 골라주세요.")
+                Text("home.difficulty.subtitle")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -214,7 +225,7 @@ struct HomeView: View {
             }
 
             if viewModel.isPreparingNewGame {
-                ProgressView("새 게임 준비 중")
+                ProgressView("home.preparingNewGame")
             } else if let message = viewModel.newGameErrorMessage {
                 Text(message)
                     .font(.footnote)

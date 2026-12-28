@@ -30,9 +30,9 @@ nonisolated enum ScoreCalculator {
     /// 별도 difficultyMul을 두지 않는다 — 난이도 분기는 이 상수 하나에만 전파한다.
     static func baseCeiling(for difficulty: Difficulty) -> Int {
         switch difficulty {
-        case .easy: return 1124
-        case .normal: return 1180
-        case .hard: return 1240
+        case .easy: return 1000
+        case .normal: return 1300
+        case .hard: return 1700
         }
     }
 

@@ -46,7 +46,7 @@ struct GameToolbarView: View {
     var body: some View {
         HStack(spacing: 12) {
             GameToolButton(
-                title: "취소",
+                label: Text("game.tool.undo"),
                 systemImage: "arrow.uturn.backward",
                 identifier: "tool_undo",
                 isActive: false,
@@ -55,7 +55,7 @@ struct GameToolbarView: View {
             .disabled(!canUndo)
 
             GameToolButton(
-                title: "지우기",
+                label: Text("game.tool.erase"),
                 systemImage: "eraser",
                 identifier: "tool_erase",
                 isActive: false,
@@ -63,7 +63,7 @@ struct GameToolbarView: View {
             )
 
             GameToolButton(
-                title: "연필",
+                label: Text("game.tool.pencil"),
                 systemImage: "pencil.and.scribble",
                 identifier: "tool_pencil",
                 isActive: isPencilMode,
@@ -71,11 +71,10 @@ struct GameToolbarView: View {
             )
 
             GameToolButton(
-                title: "힌트",
+                label: Text("game.tool.hint \(max(hintCount, 0))"),
                 systemImage: "bolt",
                 identifier: "tool_hint",
                 isActive: false,
-                badge: "\(max(hintCount, 0))",
                 symbolBounceTrigger: hintUnavailableTick,
                 action: onHint
             )
@@ -87,11 +86,12 @@ struct GameToolbarView: View {
 
 /// 네 도구가 같은 아이콘 크기·라벨 위계·활성 표현을 공유하게 하는 게임 전용 컴포넌트.
 private struct GameToolButton: View {
-    let title: String
+    /// 라벨은 이미 조립된 `Text`로 받는다. 힌트 버튼은 잔여 개수를 끼운 복수형 문안이 필요한데,
+    /// 그 조립을 호출부가 현지화 키로 처리하고 여기선 그릴 뿐이다(개수 포매팅을 뷰에 넣지 않는다).
+    let label: Text
     let systemImage: String
     let identifier: String
     let isActive: Bool
-    var badge: String?
     var symbolBounceTrigger = 0
     let action: () -> Void
 
@@ -103,7 +103,7 @@ private struct GameToolButton: View {
                     .symbolRenderingMode(.monochrome)
                     .frame(width: 28, height: 24)
                     .symbolEffect(.bounce, options: .nonRepeating, value: symbolBounceTrigger)
-                Text(badge.map { "\(title) \($0)" } ?? title)
+                label
                     .font(AppTypography.toolLabel)
             }
             .frame(maxWidth: .infinity)

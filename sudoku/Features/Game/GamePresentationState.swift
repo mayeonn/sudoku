@@ -26,6 +26,9 @@ struct GameBoardViewState: Equatable {
     let pencilMarkHighlight: PencilMarkHighlight?
     let renderStates: [CellRenderState]
     let canUseHint: Bool
+    /// 활성 후보 제거 힌트의 칸별 미리보기(메모 없어도 제거 대상을 보드에 표시, 5-2).
+    /// 세션 표시 상태이며 영속 메모와 섞지 않는다.
+    let hintCandidatePreview: [Int: HintCandidatePreview]
 
     static let empty = GameBoardViewState(
         values: Array(repeating: nil, count: 81),
@@ -39,19 +42,22 @@ struct GameBoardViewState: Equatable {
         completedNumbers: [],
         pencilMarkHighlight: nil,
         renderStates: Array(repeating: .normal, count: 81),
-        canUseHint: false
+        canUseHint: false,
+        hintCandidatePreview: [:]
     )
 
     init(
         state: GameState?,
         canUndo: Bool,
         canUseHint: Bool,
-        numberHighlightEnabled: Bool
+        numberHighlightEnabled: Bool,
+        hintCandidatePreview: [Int: HintCandidatePreview] = [:]
     ) {
         guard let state else {
             self = .empty
             return
         }
+        self.hintCandidatePreview = hintCandidatePreview
 
         values = state.values
         isGiven = state.isGiven
@@ -115,7 +121,8 @@ struct GameBoardViewState: Equatable {
         completedNumbers: Set<Int>,
         pencilMarkHighlight: PencilMarkHighlight?,
         renderStates: [CellRenderState],
-        canUseHint: Bool
+        canUseHint: Bool,
+        hintCandidatePreview: [Int: HintCandidatePreview]
     ) {
         self.values = values
         self.isGiven = isGiven
@@ -129,6 +136,7 @@ struct GameBoardViewState: Equatable {
         self.pencilMarkHighlight = pencilMarkHighlight
         self.renderStates = renderStates
         self.canUseHint = canUseHint
+        self.hintCandidatePreview = hintCandidatePreview
     }
 }
 

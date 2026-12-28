@@ -155,6 +155,8 @@ final class GameViewModel {
 
     var renderStates: [CellRenderState] { boardViewState.renderStates }
 
+    var hintCandidatePreview: [Int: HintCandidatePreview] { boardViewState.hintCandidatePreview }
+
     func handleDisappear() {
         hintTask?.cancel()
         hintTask = nil
@@ -410,19 +412,27 @@ final class GameViewModel {
     /// "적용" 버튼을 누를 수 있는지.
     /// 후보 제거 기법은 플레이어가 적어둔 메모에서 지울 것이 있을 때만 적용할 수 있다.
     /// pencilMarks에 의존하는 파생값이므로 중간 표시 타입을 만들지 않고 계산 프로퍼티로 둔다.
+    /// 5-2: 후보 제거 기법도 **항상 적용 가능**하다. 메모가 비어 있으면 적용 시 그 칸의 유효
+    /// 후보를 먼저 깔고 지운다(객관적 사실을 드러내는 것이지 플레이어 추론을 대신하지 않는다).
+    /// 유효 후보 집합이 비어 있을 수는 없으므로(제거 대상 칸은 정의상 그 값을 후보로 가졌다)
+    /// elimination 경로는 조건 없이 true다.
     var canApplyHint: Bool {
         guard let session = hintSession, isPlayable else { return false }
         switch session.resolution {
-        case .logical(let step):
-            if step.isPlacement { return true }
-            return step.eliminations.contains { elimination in
-                elimination.values.contains { state.pencilMarks[elimination.index].contains($0) }
-            }
+        case .logical:
+            return true
         case .reveal:
             return true
         case .unavailable:
             return false
         }
+    }
+
+    /// 활성 힌트 세션의 후보 제거 미리보기(메모 유무와 무관하게 제거 대상 칸을 보드에 표시).
+    /// 세션이 없거나 후보 제거 기법이 아니면 빈 맵이다. `synchronizePresentation`이 이를
+    /// `boardViewState`에 투영하고, 뷰는 `boardViewState.hintCandidatePreview`를 읽는다.
+    private var sessionCandidatePreview: [Int: HintCandidatePreview] {
+        hintSession?.resolution.candidatePreview ?? [:]
     }
 
     /// "적용". 기법 종류에 따라 하는 일이 다르다(REQUIREMENTS 05절 미결 항목 결론).
@@ -511,18 +521,28 @@ final class GameViewModel {
         return didChange
     }
 
-    /// - Returns: 메모에서 한 개라도 실제로 지워졌는지.
+    /// 후보 제거 적용(5-2 개정).
+    /// - 메모가 **있는** 칸: 기존대로 지정 후보만 지운다.
+    /// - 메모가 **비어 있는** 칸: 그 칸의 유효 후보 전체를 먼저 메모로 채운 뒤 지정 후보를 지운다.
+    ///   유효 후보는 보드 값만으로 결정되는 객관적 사실이므로 플레이어 추론을 대신하는 것이 아니다.
+    /// 채움 + 제거를 **한 BoardEdit**로 묶어 undo 한 번에 되돌아가게 한다.
+    /// - Returns: 메모가 한 칸이라도 실제로 바뀌었는지.
     private func applyHintEliminations(_ eliminations: [HintElimination]) -> Bool {
         var updated = state
         var didChange = false
         for elimination in eliminations {
-            for value in elimination.values where updated.pencilMarks[elimination.index].contains(value) {
-                updated.pencilMarks[elimination.index].remove(value)
+            let index = elimination.index
+            // 메모가 비어 있으면 유효 후보 전체를 먼저 깐다(제거 대상도 이 안에 포함돼 있다).
+            if updated.pencilMarks[index].isEmpty, !elimination.cellCandidates.isEmpty {
+                updated.pencilMarks[index] = Set(elimination.cellCandidates)
+                didChange = true
+            }
+            for value in elimination.values where updated.pencilMarks[index].contains(value) {
+                updated.pencilMarks[index].remove(value)
                 didChange = true
             }
         }
-        // canApplyHint가 이미 걸러내지만, 시트가 열린 사이 메모가 바뀌는 경로가 생기면
-        // 빈 undo 항목이 쌓이지 않도록 여기서도 확인한다.
+        // 유효 후보 집합이 비어 있고 메모도 없던 극단적 경우에만 변화가 없을 수 있다.
         guard didChange else { return false }
         pushUndoEdit()
         state = updated
@@ -556,7 +576,7 @@ final class GameViewModel {
         finalizeTerminalGameIfNeeded()
         guard requiresTerminalRetryBeforeExit else { return true }
 
-        terminalExitErrorMessage = "게임 결과를 저장하지 못했습니다. 다시 시도해 주세요."
+        terminalExitErrorMessage = String(localized: "game.result.saveError")
         return false
     }
 
@@ -832,7 +852,8 @@ final class GameViewModel {
             state: state,
             canUndo: canPerformUndo,
             canUseHint: canRequestHint,
-            numberHighlightEnabled: numberHighlightEnabled
+            numberHighlightEnabled: numberHighlightEnabled,
+            hintCandidatePreview: sessionCandidatePreview
         )
         if board != boardViewState {
             boardViewState = board

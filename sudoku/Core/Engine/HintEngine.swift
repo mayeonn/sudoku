@@ -29,7 +29,12 @@ nonisolated struct HintPlacement: Sendable, Equatable {
 /// 힌트가 지울 후보. values는 오름차순.
 nonisolated struct HintElimination: Sendable, Equatable {
     let index: Int
+    /// 이 칸에서 **지워지는** 값(오름차순).
     let values: [Int]
+    /// 이 칸의 현재 **유효 후보 전체**(오름차순). 보드 값만으로 계산한 객관적 후보이며
+    /// 플레이어 메모와 무관하다. 5-2 보드 미리보기(메모 없어도 제거 대상을 보여줌)와
+    /// 적용 시 "빈 메모 칸을 유효 후보로 채운 뒤 제거"에 쓴다. `values ⊆ cellCandidates`.
+    let cellCandidates: [Int]
 }
 
 // MARK: - HintEvidence
@@ -148,6 +153,22 @@ nonisolated enum HintResolution: Sendable, Equatable {
         }
     }
 
+    /// 후보 제거 기법일 때 제거 대상 각 칸의 "미리보기"(유효 후보 전체 + 그중 지워지는 값).
+    /// 메모 유무와 무관하게 보드에 "어느 칸에서 무엇이 지워지는지"를 보여주기 위한 값이다(5-2).
+    /// placement/reveal/unavailable에는 빈 맵을 반환한다 — 값을 채우는 힌트는 미리보기가 아니라
+    /// 대상 강조(`hintHighlight`)로 충분하다.
+    var candidatePreview: [Int: HintCandidatePreview] {
+        guard case .logical(let step) = self, !step.isPlacement else { return [:] }
+        var preview: [Int: HintCandidatePreview] = [:]
+        for elimination in step.eliminations {
+            preview[elimination.index] = HintCandidatePreview(
+                candidates: Set(elimination.cellCandidates),
+                removed: Set(elimination.values)
+            )
+        }
+        return preview
+    }
+
     /// 근거 페이지에 **할 말이 있는지**. `HintPage` 전이가 이 값으로 갈린다.
     ///
     /// **`hintHighlight`에서 파생하지 않는다(의도적 비대칭).**
@@ -182,6 +203,17 @@ nonisolated struct HintHighlight: Sendable, Equatable {
     static let empty = HintHighlight()
 
     var isEmpty: Bool { targetIndices.isEmpty && evidenceIndices.isEmpty }
+}
+
+// MARK: - HintCandidatePreview
+
+/// 후보 제거 힌트가 한 칸에서 보여줄 미리보기(5-2).
+/// `candidates`는 그 칸의 **유효 후보 전체**(보드 값만으로 계산, 메모 무관), `removed`는 그중
+/// 이 힌트가 지우는 값이다. `removed ⊆ candidates`. 보드는 candidates를 옅게 그리고 removed를
+/// 지워질 것으로 강조한다. **영속 메모가 아니다** — 세션 표시 상태이며 저장되지 않는다.
+nonisolated struct HintCandidatePreview: Sendable, Equatable {
+    var candidates: Set<Int> = []
+    var removed: Set<Int> = []
 }
 
 // MARK: - HintEngine
@@ -314,14 +346,23 @@ nonisolated enum HintEngine {
     /// (`analyzeDifficulty`는 논리 elimination을 누적해 이 동치가 깨지지만, 힌트는 그 경로를
     /// 쓰지 않는다. 깨지는 경우에도 `hasEvidence`의 house 항이 근거 페이지를 지킨다.)
     private nonisolated static func hintStep(from step: SolveStep, board: Board) -> HintStep {
-        HintStep(
+        // 유효 후보는 보드 값만으로 결정되는 객관적 사실이다(메모 무관). 제거 대상 칸의
+        // 미리보기·적용에 쓰려고 여기서 한 번 계산한다.
+        let candidates = CandidateGrid(board: board)
+        return HintStep(
             technique: step.technique,
             evidence: canonicalEvidence(evidence(for: step, board: board)),
             constrainingHouses: step.constrainingHouses,
             eliminatingHouses: step.eliminatingHouses,
             focusValues: step.focusValues,
             placements: step.placements.map { HintPlacement(index: $0.position.index, value: $0.value) },
-            eliminations: step.eliminations.map { HintElimination(index: $0.position.index, values: $0.values) }
+            eliminations: step.eliminations.map {
+                HintElimination(
+                    index: $0.position.index,
+                    values: $0.values,
+                    cellCandidates: CandidateGrid.candidates(from: candidates[$0.position.index])
+                )
+            }
         )
     }
 

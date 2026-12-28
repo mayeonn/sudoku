@@ -3,11 +3,11 @@
 import SwiftUI
 
 extension AppSettings.Theme {
-    var title: String {
+    var title: LocalizedStringKey {
         switch self {
-        case .system: return "시스템"
-        case .light: return "라이트"
-        case .dark: return "다크"
+        case .system: return "settings.theme.system"
+        case .light: return "settings.theme.light"
+        case .dark: return "settings.theme.dark"
         }
     }
 
