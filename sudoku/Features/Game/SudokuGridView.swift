@@ -106,118 +106,37 @@ struct SudokuGridView: View {
 
     // MARK: - 셀 렌더
 
-    /// 81개 셀의 숫자/배경을 그린다.
+    /// 81개 셀을 배치한다. 각 칸은 값만 받는 `SudokuCellView`라서 입력·누름 피드백이 바뀌어도
+    /// 그 칸의 값이 같으면 다시 그리지 않는다.
     private func cells(cellSize: CGFloat) -> some View {
         ForEach(0..<81, id: \.self) { index in
             let (row, column) = (index / 9, index % 9)
-            cellView(index: index, cellSize: cellSize)
-                .frame(width: cellSize, height: cellSize)
-                .modifier(
-                    RejectedCellShake(
-                        tick: rejectionTick,
-                        isRejected: rejectedIndices.contains(index)
-                    )
-                )
-                .offset(
-                    x: CGFloat(column) * cellSize,
-                    y: CGFloat(row) * cellSize
-                )
-        }
-    }
-
-    /// 한 셀의 배경색, 숫자 또는 연필 마크를 그린다.
-    private func cellView(index: Int, cellSize: CGFloat) -> some View {
-        let state = renderStates[index]
-        return ZStack {
-            Rectangle()
-                .fill(backgroundColor(for: state))
-            // 힌트 대상은 채움만으로 구분하지 않고 테두리까지 사용한다.
-            if state == .hintTarget {
-                Rectangle()
-                    .strokeBorder(AppPalette.hintBorder, lineWidth: max(1.5, cellSize * 0.06))
-            }
-            if touchFeedback.pressedIndex == index {
-                Rectangle()
-                    .fill(AppPalette.sameNumberFill)
-            }
-            cellContent(index: index, cellSize: cellSize)
-        }
-        // UI 테스트용 칸 식별자. index는 0~80이며 행 = index / 9, 열 = index % 9.
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("cell_\(index)")
-    }
-
-    /// 확정 숫자가 있으면 숫자를, 없으면 연필 마크를 그린다.
-    @ViewBuilder
-    private func cellContent(index: Int, cellSize: CGFloat) -> some View {
-        if let value = values[index] {
-            Text(verbatim: String(value))
-                // Dynamic Type에 맞춰 셀 크기에 비례하는 상대 폰트 사용.
-                .font(.system(size: cellSize * 0.6, weight: .regular))
-                .foregroundStyle(numberColor(index: index))
-                .minimumScaleFactor(0.5)
-        } else if let preview = hintCandidatePreview[index], !preview.candidates.isEmpty {
-            // 후보 제거 힌트 미리보기: 영속 메모 대신 유효 후보를 그리고 제거 대상을 강조한다(5-2).
-            hintPreviewGrid(preview, cellSize: cellSize)
-        } else if !pencilMarks[index].isEmpty {
-            pencilMarkGrid(
-                pencilMarks[index],
-                highlightedNumber: pencilMarkHighlight?.cellIndices.contains(index) == true
+            let marks = pencilMarks[index]
+            SudokuCellView(
+                index: index,
+                value: values[index],
+                isGiven: isGiven[index],
+                renderState: renderStates[index],
+                pencilMarks: marks,
+                highlightedMark: pencilMarkHighlight?.cellIndices.contains(index) == true
                     ? pencilMarkHighlight?.number
                     : nil,
+                hintPreview: hintCandidatePreview[index],
+                isPressed: touchFeedback.pressedIndex == index,
                 cellSize: cellSize
             )
+            .frame(width: cellSize, height: cellSize)
+            .modifier(
+                RejectedCellShake(
+                    tick: rejectionTick,
+                    isRejected: rejectedIndices.contains(index)
+                )
+            )
+            .offset(
+                x: CGFloat(column) * cellSize,
+                y: CGFloat(row) * cellSize
+            )
         }
-    }
-
-    /// 후보 제거 미리보기를 3×3 미니 그리드로 그린다(5-2).
-    /// 유효 후보는 옅게, 제거 대상은 빨간 굵은 글씨 + 취소선으로 "지워질 것"임을 보여준다.
-    private func hintPreviewGrid(
-        _ preview: HintCandidatePreview,
-        cellSize: CGFloat
-    ) -> some View {
-        let markFont = cellSize * 0.22
-        return VStack(spacing: 0) {
-            ForEach(0..<3, id: \.self) { r in
-                HStack(spacing: 0) {
-                    ForEach(0..<3, id: \.self) { c in
-                        let number = r * 3 + c + 1
-                        let isCandidate = preview.candidates.contains(number)
-                        let isRemoved = preview.removed.contains(number)
-                        Text(verbatim: isCandidate ? String(number) : " ")
-                            .font(.system(size: markFont, weight: isRemoved ? .bold : .regular))
-                            .foregroundStyle(isRemoved ? AppPalette.errorText : Color.secondary)
-                            .strikethrough(isRemoved, color: AppPalette.errorText)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-            }
-        }
-        .padding(cellSize * 0.05)
-    }
-
-    /// 연필 마크를 3×3 미니 그리드로 배치한다.
-    private func pencilMarkGrid(
-        _ marks: Set<Int>,
-        highlightedNumber: Int?,
-        cellSize: CGFloat
-    ) -> some View {
-        let markFont = cellSize * 0.22
-        return VStack(spacing: 0) {
-            ForEach(0..<3, id: \.self) { r in
-                HStack(spacing: 0) {
-                    ForEach(0..<3, id: \.self) { c in
-                        let number = r * 3 + c + 1
-                        let isMatch = number == highlightedNumber
-                        Text(verbatim: marks.contains(number) ? String(number) : " ")
-                            .font(.system(size: markFont, weight: isMatch ? .bold : .regular))
-                            .foregroundStyle(isMatch ? AppPalette.pencilMarkHighlight : Color.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-            }
-        }
-        .padding(cellSize * 0.05)
     }
 
     // MARK: - 그리드 선(3×3 박스 경계)
@@ -329,12 +248,104 @@ struct SudokuGridView: View {
                 }
             }
     }
+}
 
-    // MARK: - 스타일 매핑
+// MARK: - SudokuCellView
 
-    /// 렌더 상태를 배경색으로 매핑한다(스타일 매핑만 담당).
-    private func backgroundColor(for state: CellRenderState) -> Color {
-        switch state {
+/// 한 칸의 배경·숫자·연필 메모를 그린다. 값만 받고 콜백을 받지 않으므로 Equatable 비교로
+/// 값이 같은 칸은 다시 그리지 않는다. 제스처와 칸 배치는 `SudokuGridView`가 소유한다.
+private struct SudokuCellView: View, Equatable {
+    let index: Int
+    let value: Int?
+    let isGiven: Bool
+    let renderState: CellRenderState
+    let pencilMarks: Set<Int>
+    /// 연필 메모 중 강조할 숫자. 이 칸이 강조 대상이 아니면 nil.
+    let highlightedMark: Int?
+    /// 활성 후보 제거 힌트의 미리보기(5-2). 있으면 영속 메모 대신 그린다.
+    let hintPreview: HintCandidatePreview?
+    let isPressed: Bool
+    let cellSize: CGFloat
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(backgroundColor)
+            // 힌트 대상은 채움만으로 구분하지 않고 테두리까지 사용한다.
+            if renderState == .hintTarget {
+                Rectangle()
+                    .strokeBorder(AppPalette.hintBorder, lineWidth: max(1.5, cellSize * 0.06))
+            }
+            if isPressed {
+                Rectangle()
+                    .fill(AppPalette.sameNumberFill)
+            }
+            content
+        }
+        // UI 테스트용 칸 식별자. index는 0~80이며 행 = index / 9, 열 = index % 9.
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("cell_\(index)")
+    }
+
+    /// 확정 숫자가 있으면 숫자를, 없으면 연필 마크를 그린다.
+    @ViewBuilder
+    private var content: some View {
+        if let value {
+            // 칸 크기에 비례하는 글자 크기. 보드가 커지는 iPad에서 함께 커진다.
+            Text(verbatim: String(value))
+                .font(.system(size: cellSize * 0.6, weight: .regular))
+                .foregroundStyle(numberColor)
+                .minimumScaleFactor(0.5)
+        } else if let hintPreview, !hintPreview.candidates.isEmpty {
+            // 후보 제거 힌트 미리보기: 영속 메모 대신 유효 후보를 그리고 제거 대상을 강조한다(5-2).
+            hintPreviewGrid(hintPreview)
+        } else if !pencilMarks.isEmpty {
+            pencilMarkGrid
+        }
+    }
+
+    /// 후보 제거 미리보기를 3×3 미니 그리드로 그린다(5-2).
+    /// 유효 후보는 옅게, 제거 대상은 빨간 굵은 글씨 + 취소선으로 "지워질 것"임을 보여준다.
+    private func hintPreviewGrid(_ preview: HintCandidatePreview) -> some View {
+        miniGrid { number in
+            let isCandidate = preview.candidates.contains(number)
+            let isRemoved = preview.removed.contains(number)
+            return Text(verbatim: isCandidate ? String(number) : " ")
+                .font(.system(size: markFontSize, weight: isRemoved ? .bold : .regular))
+                .foregroundStyle(isRemoved ? AppPalette.errorText : Color.secondary)
+                .strikethrough(isRemoved, color: AppPalette.errorText)
+        }
+    }
+
+    /// 연필 마크를 3×3 미니 그리드로 배치한다.
+    private var pencilMarkGrid: some View {
+        miniGrid { number in
+            let isMatch = number == highlightedMark
+            return Text(verbatim: pencilMarks.contains(number) ? String(number) : " ")
+                .font(.system(size: markFontSize, weight: isMatch ? .bold : .regular))
+                .foregroundStyle(isMatch ? AppPalette.pencilMarkHighlight : Color.secondary)
+        }
+    }
+
+    private var markFontSize: CGFloat { cellSize * 0.22 }
+
+    private func miniGrid(@ViewBuilder mark: @escaping (Int) -> some View) -> some View {
+        VStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { r in
+                HStack(spacing: 0) {
+                    ForEach(0..<3, id: \.self) { c in
+                        mark(r * 3 + c + 1)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+        .padding(cellSize * 0.05)
+    }
+
+    /// 렌더 상태를 배경색으로 매핑한다.
+    private var backgroundColor: Color {
+        switch renderState {
         case .normal:
             return AppPalette.cardSurface
         case .related:
@@ -353,11 +364,11 @@ struct SudokuGridView: View {
     }
 
     /// 숫자 색상: 고정 숫자는 진하게, 오답은 빨강, 사용자 입력은 accent.
-    private func numberColor(index: Int) -> Color {
-        if renderStates[index] == .error {
+    private var numberColor: Color {
+        if renderState == .error {
             return AppPalette.errorText
         }
-        return isGiven[index] ? .primary : AppPalette.accent
+        return isGiven ? .primary : AppPalette.accent
     }
 }
 
