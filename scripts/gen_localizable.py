@@ -642,6 +642,21 @@ def encoded(catalog):
     return json.dumps(catalog, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
+# Xcode가 빌드 중 카탈로그를 다시 저장하며 붙이는 편집기 메타데이터. 번역 내용이 아니다.
+XCODE_EDITOR_KEYS = {"extractionState"}
+
+
+def comparable(catalog):
+    """Drop Xcode editor metadata so --check compares only localized content, not formatting."""
+    return {
+        **catalog,
+        "strings": {
+            key: {k: v for k, v in entry.items() if k not in XCODE_EDITOR_KEYS}
+            for key, entry in catalog.get("strings", {}).items()
+        },
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -658,11 +673,14 @@ def main():
     if args.check:
         try:
             with open(OUT, encoding="utf-8") as f:
-                checked_in = f.read()
+                checked_in = json.load(f)
         except FileNotFoundError:
             print(f"Missing generated catalog: {os.path.normpath(OUT)}", file=sys.stderr)
             return 1
-        if checked_in != contents:
+        except json.JSONDecodeError:
+            checked_in = None
+        # Xcode가 다시 저장하면 공백 형식과 extractionState만 바뀐다. 내용이 같으면 통과시킨다.
+        if checked_in is None or comparable(checked_in) != comparable(catalog):
             print(
                 "Localizable.xcstrings is out of date. "
                 "Run: python3 scripts/gen_localizable.py",
