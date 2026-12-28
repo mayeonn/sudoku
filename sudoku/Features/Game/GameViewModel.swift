@@ -82,6 +82,10 @@ final class GameViewModel {
     /// 사용자가 게임을 닫으려 했지만 명시적 저장이 실패해 확인이 필요한지.
     private(set) var isExitSaveFailurePresented = false
     @ObservationIgnored private var requiresTerminalRetryBeforeExit = false
+    /// 이번 완료가 난이도별 신기록을 세웠는지. finalize 트랜잭션에서만 정해지는 메모리 전용
+    /// 신호로, GameState가 아니라 여기 머문다(복원·홈 복구 경로에서 재계산되면 의미가 깨진다).
+    /// synchronizePresentation이 결과 projection에 실어 보낸다.
+    @ObservationIgnored private var celebration: Celebration?
     private(set) var hintSession: HintSession? {
         didSet { synchronizePresentation() }
     }
@@ -909,6 +913,10 @@ final class GameViewModel {
             recordStore: recordStore
         ).executeReportingStatus(state: state)
         requiresTerminalRetryBeforeExit = result.requiresRetryBeforeExit
+        // 신기록 신호는 결과 projection을 다시 만들기 전에 세팅해야 한다. 아래 state 대입이
+        // synchronizePresentation을 트리거하므로 그 전에 stash를 채운다. finalize가 저장을
+        // 수행하지 않는 재시도·실패 패스에서는 nil이라 축하가 되살아나지 않는다.
+        celebration = result.celebration
         self.state = result.state
     }
 
@@ -940,7 +948,10 @@ final class GameViewModel {
             headerViewState = header
         }
 
-        let result = GameResultPresentation(state: state)
+        let result = GameResultPresentation(
+            state: state,
+            celebration: celebration
+        )
         if result != resultPresentation {
             resultPresentation = result
         }

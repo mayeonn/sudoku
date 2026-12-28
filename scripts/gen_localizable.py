@@ -170,12 +170,35 @@ SIMPLE["game.exitSaveFailed.discard"] = {
 }
 
 # --- Game result screen ---
-SIMPLE["result.finalScore"] = {"en": "Final score", "ko": "최종 점수", "ja": "最終スコア"}
 SIMPLE["score.value %lld"] = {"en": "%lld pts", "ko": "%lld점", "ja": "%lld点"}
 SIMPLE["result.difficulty"] = {"en": "Difficulty", "ko": "난이도", "ja": "難易度"}
 SIMPLE["result.time"] = {"en": "Time", "ko": "시간", "ja": "時間"}
 SIMPLE["result.mistakes"] = {"en": "Mistakes", "ko": "실수", "ja": "ミス"}
 SIMPLE["result.hints"] = {"en": "Hints", "ko": "힌트", "ja": "ヒント"}
+SIMPLE["result.newBest"] = {"en": "New best score!", "ko": "새 최고 기록!", "ja": "自己ベスト更新！"}
+SIMPLE["result.newBest.a11y"] = {
+    "en": "New best score for this difficulty",
+    "ko": "이 난이도의 새 최고 기록",
+    "ja": "この難易度の自己ベストを更新しました",
+}
+SIMPLE["result.bestTime"] = {"en": "Fastest time!", "ko": "최단 시간 기록!", "ja": "最速タイム更新！"}
+SIMPLE["result.bestTime.a11y"] = {
+    "en": "Fastest time for this difficulty",
+    "ko": "이 난이도의 최단 시간 기록",
+    "ja": "この難易度の最速タイムを更新しました",
+}
+SIMPLE["result.noMistakes"] = {"en": "Flawless!", "ko": "완벽해요!", "ja": "パーフェクト！"}
+SIMPLE["result.noMistakes.a11y"] = {
+    "en": "Completed with no mistakes",
+    "ko": "실수 없이 완료",
+    "ja": "ミスなしでクリア",
+}
+SIMPLE["result.noHints"] = {"en": "Solo clear!", "ko": "스스로 해결!", "ja": "自力クリア！"}
+SIMPLE["result.noHints.a11y"] = {
+    "en": "Completed without hints",
+    "ko": "힌트 없이 완료",
+    "ja": "ヒントなしでクリア",
+}
 SIMPLE["result.goHome"] = {"en": "Back to Home", "ko": "홈으로", "ja": "ホームに戻る"}
 SIMPLE["result.newGame"] = {"en": "New Game", "ko": "새 게임", "ja": "新しいゲーム"}
 SIMPLE["result.title.completed"] = {"en": "Puzzle solved!", "ko": "퍼즐 완성!", "ja": "パズル完成！"}

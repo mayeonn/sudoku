@@ -1080,6 +1080,153 @@ struct GameViewModelTests {
         #expect(repo.deletedPuzzleIDs.isEmpty)
     }
 
+    // MARK: - 난이도별 신기록 판정 (issue #4)
+
+    /// 완료 기록을 만든다. attemptID/점수/시간/난이도를 지정해 축하 비교의 입력을 구성한다.
+    private static func completedRecord(
+        attemptID: String,
+        difficulty: Difficulty,
+        score: Int,
+        elapsedSeconds: Int = 300
+    ) -> CompletedGameRecord {
+        CompletedGameRecord(
+            id: attemptID,
+            puzzleID: "puzzle-\(attemptID)",
+            difficulty: difficulty,
+            elapsedSeconds: elapsedSeconds,
+            mistakeCount: 0,
+            hintsUsed: 0,
+            completedAt: Date(timeIntervalSince1970: 1_000),
+            requiresGuessing: false,
+            score: score
+        )
+    }
+
+    /// 지정 attemptID로 완료 직전 상태를 만든다. 정답 한 칸(index 2)을 채우고 봉인 점수를 둬
+    /// cellScores 불변식을 만족시킨다.
+    private static func completedState(attemptID: String, elapsedSeconds: Int = 300) -> GameState {
+        var state = Self.state(emptyIndices: [2])
+        state.attemptID = attemptID
+        state.elapsedSeconds = elapsedSeconds
+        state.values[2] = state.solutionBoard[2]
+        state.cellScores[2] = ScoreCalculator.cellScore(
+            elapsedSeconds: state.elapsedSeconds, difficulty: state.difficulty)
+        state.isCompleted = true
+        state.completedAt = Date(timeIntervalSince1970: 2_000)
+        return state
+    }
+
+    @Test func firstCompletionForDifficultyIsBestScore() {
+        // 같은 난이도 첫 기록은 비교 대상이 없으니 최고 점수로 축하한다.
+        let repo = FakeGameProgressStore()
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let result = finalizer.executeReportingStatus(state: Self.completedState(attemptID: "first"))
+
+        #expect(result.celebration == .bestScore)
+    }
+
+    @Test func higherScoreThanPriorBestIsBestScore() {
+        let repo = FakeGameProgressStore()
+        let newState = Self.completedState(attemptID: "new")
+        let newScore = ScoreCalculator.score(for: newState)
+        // 점수는 경신, 시간은 기존이 더 빨라 최단 시간이 아니게 한다 → bestScore만 성립.
+        repo.recordedStates = [
+            Self.completedRecord(
+                attemptID: "old", difficulty: newState.difficulty, score: newScore - 1,
+                elapsedSeconds: newState.elapsedSeconds - 10)
+        ]
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let result = finalizer.executeReportingStatus(state: newState)
+
+        #expect(result.celebration == .bestScore)
+    }
+
+    @Test func fasterTimeOnlyIsBestTime() {
+        let repo = FakeGameProgressStore()
+        let newState = Self.completedState(attemptID: "new", elapsedSeconds: 100)
+        let newScore = ScoreCalculator.score(for: newState)
+        // 시간은 경신(100 < 300), 점수는 기존이 더 높아 bestScore가 아니게 한다 → bestTime만 성립.
+        repo.recordedStates = [
+            Self.completedRecord(
+                attemptID: "old", difficulty: newState.difficulty, score: newScore + 1,
+                elapsedSeconds: 300)
+        ]
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let result = finalizer.executeReportingStatus(state: newState)
+
+        #expect(result.celebration == .bestTime)
+    }
+
+    @Test func bestScoreOutranksBestTimeWhenBothHold() {
+        let repo = FakeGameProgressStore()
+        let newState = Self.completedState(attemptID: "new", elapsedSeconds: 100)
+        let newScore = ScoreCalculator.score(for: newState)
+        // 점수·시간 둘 다 경신. 우선순위상 bestScore가 선택된다.
+        repo.recordedStates = [
+            Self.completedRecord(
+                attemptID: "old", difficulty: newState.difficulty, score: newScore - 1,
+                elapsedSeconds: 300)
+        ]
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let result = finalizer.executeReportingStatus(state: newState)
+
+        #expect(result.celebration == .bestScore)
+    }
+
+    @Test func neitherScoreNorTimeImprovedIsNoCelebration() {
+        let repo = FakeGameProgressStore()
+        let newState = Self.completedState(attemptID: "new")
+        let newScore = ScoreCalculator.score(for: newState)
+        // 점수 동점·시간 더 빠른 기존 기록 → 경신 없음.
+        repo.recordedStates = [
+            Self.completedRecord(
+                attemptID: "old", difficulty: newState.difficulty, score: newScore,
+                elapsedSeconds: newState.elapsedSeconds - 10)
+        ]
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let result = finalizer.executeReportingStatus(state: newState)
+
+        #expect(result.celebration == nil)
+    }
+
+    @Test func priorBestInOtherDifficultyDoesNotBlockBestScore() {
+        let repo = FakeGameProgressStore()
+        let newState = Self.completedState(attemptID: "new")  // .easy
+        // 다른 난이도(.hard)에 기록이 있어도 이 난이도의 첫 기록이면 최고 점수로 축하한다.
+        repo.recordedStates = [
+            Self.completedRecord(attemptID: "hard", difficulty: .hard, score: 999_999)
+        ]
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let result = finalizer.executeReportingStatus(state: newState)
+
+        #expect(result.celebration == .bestScore)
+    }
+
+    @Test func idempotentRetryDoesNotReportCelebrationAgain() throws {
+        // 삭제 실패로 완료 기록이 남은 상태에서 재시도하면, 두 번째 패스는 insert를 건너뛰므로
+        // 축하를 다시 보고하지 않는다(이미 저장된 자기 기록과 비교해 경신이 아니게 된다).
+        let repo = FakeGameProgressStore()
+        repo.deleteProgressError = TestRepositoryError.forced
+        let finalizer = FinalizeTerminalGameUseCase(progressStore: repo, recordStore: repo)
+
+        let first = finalizer.executeReportingStatus(state: Self.completedState(attemptID: "retry"))
+        #expect(first.celebration == .bestScore)
+        #expect(repo.recordedStates.count == 1)
+
+        repo.deleteProgressError = nil
+        let checkpoint = try #require(try repo.latestProgress())
+        let second = finalizer.executeReportingStatus(state: checkpoint)
+
+        #expect(second.celebration == nil)
+        #expect(repo.recordedStates.count == 1)
+    }
+
     @Test func snapshotRejectsInvalidStoredValues() {
         var snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
         snapshot.selectedIndices = [81]

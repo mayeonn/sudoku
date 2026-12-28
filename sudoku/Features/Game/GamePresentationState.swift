@@ -170,6 +170,9 @@ struct GameResultPresentation: Equatable, Identifiable {
     let mistakeCount: Int
     let mistakeLimit: Int?
     let hintCount: Int
+    /// 이번 완료에서 축하할 상위 성취(없으면 nil). 완료 결과에서만 의미가 있고 실패에는 항상 nil.
+    /// GameState만으로는 알 수 없는 값(저장 시점 비교 결과)이라 ViewModel이 finalize 신호로 채운다.
+    let celebration: Celebration?
 
     init(
         id: String,
@@ -178,7 +181,8 @@ struct GameResultPresentation: Equatable, Identifiable {
         elapsedTimeText: String,
         mistakeCount: Int,
         mistakeLimit: Int?,
-        hintCount: Int
+        hintCount: Int,
+        celebration: Celebration? = nil
     ) {
         self.id = id
         self.outcome = outcome
@@ -187,9 +191,10 @@ struct GameResultPresentation: Equatable, Identifiable {
         self.mistakeCount = mistakeCount
         self.mistakeLimit = mistakeLimit
         self.hintCount = hintCount
+        self.celebration = celebration
     }
 
-    init?(state: GameState) {
+    init?(state: GameState, celebration: Celebration? = nil) {
         guard state.isCompleted != state.isFailed else { return nil }
 
         id = state.attemptID
@@ -202,6 +207,8 @@ struct GameResultPresentation: Equatable, Identifiable {
         mistakeCount = state.mistakeCount
         mistakeLimit = state.mistakeLimit
         hintCount = state.hintsUsed
+        // 실패 결과에는 축하 개념이 없다. 완료일 때만 외부에서 받은 신호를 반영한다.
+        self.celebration = state.isCompleted ? celebration : nil
     }
 
     var mistakeText: String {
