@@ -4,6 +4,7 @@
 import Foundation
 import SwiftData
 import Testing
+
 @testable import sudoku
 
 @MainActor
@@ -85,7 +86,7 @@ struct GameViewModelTests {
             errorMode: mode
         )
         model.handleTap(index: 4)
-        model.handleNumberTap(number: 9) // The solution here is 5.
+        model.handleNumberTap(number: 9)  // The solution here is 5.
         model.handleTogglePencil()
         model.handleTap(index: 0)
         let before = model.state
@@ -259,7 +260,7 @@ struct GameViewModelTests {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: Set(0..<81))
         state.inputMode = .pencil
-        state.selectedIndices = [0, 1] // Same row, peers of each other.
+        state.selectedIndices = [0, 1]  // Same row, peers of each other.
         let model = GameViewModel(restoredState: state, repository: repo)
 
         model.handleNumberTap(number: 9)
@@ -437,13 +438,13 @@ struct GameViewModelTests {
         let model = GameViewModel(restoredState: state, repository: repo)
 
         model.handleTap(index: 2)
-        model.handleNumberTap(number: 4) // 오답 1
+        model.handleNumberTap(number: 4)  // 오답 1
         model.handleUndo()
         #expect(model.state?.mistakeCount == 1)
         #expect(model.state?.values[2] == nil)
 
         model.handleTap(index: 3)
-        model.handleNumberTap(number: 5) // 오답 2 → 제한 도달
+        model.handleNumberTap(number: 5)  // 오답 2 → 제한 도달
         #expect(model.state?.mistakeCount == 2)
         #expect(model.state?.isFailed == true)
     }
@@ -478,7 +479,7 @@ struct GameViewModelTests {
         mutated.mistakeCount = 3
         mutated.elapsedSeconds = 99
         mutated.hintsUsed = 1
-        mutated.hintTargetIndices = [40]
+        mutated.hintHighlight = HintHighlight(targetIndices: [40], evidenceIndices: [41])
         mutated.isCompleted = true
         mutated.isFailed = true
         mutated.hasRecordedCompletion = true
@@ -493,7 +494,7 @@ struct GameViewModelTests {
         #expect(mutated.mistakeCount == 3)
         #expect(mutated.elapsedSeconds == 99)
         #expect(mutated.hintsUsed == 1)
-        #expect(mutated.hintTargetIndices == [40])
+        #expect(mutated.hintHighlight == HintHighlight(targetIndices: [40], evidenceIndices: [41]))
         #expect(mutated.isCompleted)
         #expect(mutated.isFailed)
         #expect(mutated.hasRecordedCompletion)
@@ -820,33 +821,59 @@ struct GameViewModelTests {
         snapshot.hintsUsed = -1
         #expect(snapshot.restoreState() == nil)
 
-        // 현재 포맷 버전은 2다. 알 수 없는 상위 버전은 거부한다.
+        // 현재 포맷 버전은 3이다. 알 수 없는 상위 버전은 거부한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
-        snapshot.version = 3
+        snapshot.version = 4
+        #expect(snapshot.restoreState() == nil)
+
+        // 정규화를 거치지 않은 v2 인메모리 값도 거부한다. `restorableVersions = [3]`이
+        // 지키는 불변식은 "정규화를 통과하지 않은 v2 상태는 메모리에도 존재하지 않는다"다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        snapshot.version = 2
         #expect(snapshot.restoreState() == nil)
     }
 
-    /// 힌트 강조는 복원 직후 정규화가 무조건 비우는 **버려질 필드**다.
-    /// 그 필드가 범위를 벗어났다고 `restoreState()`가 nil을 반환하면
+    /// **v2 → v3 정규화(5-1단계).** 디스크에 남아 있는 실제 데이터는 전부 `hintTargetIndices`
+    /// 키를 포함한 v2 payload다. v3에서 그 키를 포맷에서 제거했으므로, 남아 있는 키를 관대하게
+    /// 무시하고 정상 복원되는지를 원시 JSON으로 고정한다. 이 경로가 깨지면
     /// `GameProgressRepository.latestProgress()`가 진행 중 퍼즐 행을 삭제한다.
-    /// 파괴적 실패를 무의미한 검증에 매달지 않고 걸러내기만 한다(라운드 3 리뷰 반영).
-    @Test func snapshotSanitizesOutOfRangeHintHighlightInsteadOfDiscardingProgress() throws {
+    ///
+    /// 산문("KeyedDecodingContainer는 대응 프로퍼티가 없는 키를 무시한다")에 의존하지 않고
+    /// 실제 payload로 확인한다. 5단계의 v1 정규화 테스트와 같은 방식이다.
+    @Test func snapshotIgnoresLegacyHintHighlightKeyAndNormalizesToV3() throws {
         let baseline = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
         var payload = try #require(
             try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
         )
+        // v2 디스크 데이터를 재현한다: 버전 2 + 제거된 키가 남아 있음(범위 밖 값 포함).
+        payload["version"] = 2
         payload["hintTargetIndices"] = [2, 81, -1]
 
         let decoded = try JSONDecoder().decode(
             GameStateSnapshot.self,
             from: try JSONSerialization.data(withJSONObject: payload)
         )
-        let restored = try #require(decoded.restoreState())
 
-        #expect(restored.hintTargetIndices == [2])
-        // 나머지 진행 내용은 그대로 살아 있다.
+        #expect(decoded.version == 3)
+        let restored = try #require(decoded.restoreState())
+        // 강조는 실리지 않는다. 범위 밖 값 때문에 진행이 버려지지도 않는다.
+        #expect(restored.hintHighlight.isEmpty)
         #expect(restored.puzzleID == decoded.puzzleID)
         #expect(restored.values[2] == nil)
+    }
+
+    /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
+    @Test func snapshotEncodesVersion3WithoutHintHighlightKey() throws {
+        let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
+        let payload = try #require(
+            try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        #expect(payload["version"] as? Int == 3)
+        #expect(payload["hintTargetIndices"] == nil)
+        // 왕복이 성립한다.
+        let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
+        #expect(decoded.version == 3)
+        #expect(decoded.restoreState() != nil)
     }
 
     @Test func snapshotMigratesLegacyRemainingHintCountToUsedCount() throws {
@@ -866,9 +893,14 @@ struct GameViewModelTests {
             GameStateSnapshot.self,
             from: try JSONSerialization.data(withJSONObject: payload)
         )
-        #expect(migrated.version == 2)
+        // v1은 1 → 2 → 3으로 **두 홉을 이어** 적용된다. 이 단정이 그 연쇄를 값으로 확인하는
+        // 유일한 지점이다(각 홉을 따로 검증할 관측 지점이 없다).
+        #expect(migrated.version == 3)
         #expect(migrated.hintsUsed == 0)
-        #expect(migrated.restoreState()?.remainingFreeHints == 1)
+        // 잔여값은 현재 지급량에서 파생되므로 `freeHintAllowance` 기준으로 단정한다.
+        // v1 해석에 쓰이는 지급량(legacyV1FreeHintAllowance = 1)은 동결 상수이고
+        // 위 hintsUsed 단정이 그 마이그레이션을 직접 고정한다.
+        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance)
 
         // 남은 0개 = 이미 1개 씀
         payload["hintCount"] = 0
@@ -876,9 +908,9 @@ struct GameViewModelTests {
             GameStateSnapshot.self,
             from: try JSONSerialization.data(withJSONObject: payload)
         )
-        #expect(migrated.version == 2)
+        #expect(migrated.version == 3)
         #expect(migrated.hintsUsed == 1)
-        #expect(migrated.restoreState()?.remainingFreeHints == 0)
+        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance - 1)
     }
 
     @Test func snapshotPreservesUnknownFutureVersionSoItIsRejected() throws {
@@ -887,15 +919,15 @@ struct GameViewModelTests {
         var payload = try #require(
             try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
         )
-        payload["version"] = 3
+        payload["version"] = 4
 
         let decoded = try JSONDecoder().decode(
             GameStateSnapshot.self,
             from: try JSONSerialization.data(withJSONObject: payload)
         )
 
-        // 상위 버전을 2로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
-        #expect(decoded.version == 3)
+        // 상위 버전을 현재 버전으로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
+        #expect(decoded.version == 4)
         #expect(decoded.restoreState() == nil)
     }
 

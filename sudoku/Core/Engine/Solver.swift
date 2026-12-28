@@ -71,32 +71,103 @@ nonisolated struct CandidateElimination: Sendable, Equatable {
     let values: [Int]
 }
 
+// MARK: - SolveHouse
+
+/// 기법이 기대는 unit(행/열/박스) 하나.
+///
+/// 이 타입이 필요한 이유(5-1단계 합의): `allHouses()`가 `[[Int]]`를 반환해 **house 태그를
+/// 지우고 있었다.** `findHiddenSingleInHouse`·`findNakedPairInHouse`·`findHiddenPairInHouse`가
+/// 태그 없는 인덱스 배열만 받으므로 어느 종류의 house에서 성립했는지가 호출 지점에서
+/// 소멸했고, 그 정보는 **밖에서 복원할 수 없다** — 패턴 칸이 행과 박스를 동시에 공유하고
+/// 제거 대상이 그 교집합 안에만 있으면 두 해석이 모두 성립하기 때문이다.
+/// 힌트 근거 문안이 "어느 줄에서 성립했는가"를 이름으로 부르므로 솔버가 태그를 실어 보낸다.
+nonisolated enum SolveHouse: Sendable, Equatable, Hashable {
+    case row(Int)  // 0..<9
+    case column(Int)  // 0..<9
+    case box(Int)  // 0..<9, boxRow * 3 + boxColumn
+
+    /// 27개 house를 솔버 탐색 순서(행 → 열 → 박스)로 나열한다.
+    ///
+    /// 옛 `SolvingState.allHouses() -> [[Int]]`를 대체한다. 그 함수는 인덱스 배열만 돌려주어
+    /// **어느 종류의 house인지를 지웠고**, 그래서 pair·hidden single이 "어디에서 성립했는가"를
+    /// step에 실을 수 없었다. 힌트 근거 문안이 그 이름을 부르므로 태그를 유지한다.
+    ///
+    /// `static let`인 이유: 값이 보드에 의존하지 않는 순수 기하다. 옛 구현은 호출마다 27개
+    /// 배열을 새로 할당했고 `findNakedPair`·`findHiddenPair`가 각각 호출해 `findNextStep`
+    /// 1회당 54개를 만들었다. 한 번만 만든다.
+    ///
+    /// 이 순서가 결과의 일부다 — 같은 기법이 여러 house에서 동시에 성립하면 **먼저 걸린
+    /// house가 채택된다.** 그래서 밖에서 복원할 수 없고 step에 실어 보내야 한다.
+    nonisolated static let ordered: [SolveHouse] =
+        (0..<9).map { SolveHouse.row($0) }
+        + (0..<9).map { SolveHouse.column($0) }
+        + (0..<9).map { SolveHouse.box($0) }
+
+    /// 이 house에 속한 flat index 9개(오름차순). 순수 기하이므로 탐색도 이 값을 쓴다.
+    var indices: [Int] {
+        switch self {
+        case .row(let r):
+            return (0..<9).map { r * 9 + $0 }
+        case .column(let c):
+            return (0..<9).map { $0 * 9 + c }
+        case .box(let b):
+            let boxRowStart = (b / 3) * 3
+            let boxColumnStart = (b % 3) * 3
+            return (0..<3).flatMap { r in
+                (0..<3).map { c in (boxRowStart + r) * 9 + boxColumnStart + c }
+            }
+        }
+    }
+}
+
 // MARK: - SolveStep
 
-/// 한 논리 기법 적용의 결과. 기법 이름, 근거 셀, 대상 숫자, 배치/제거를 포함한다.
+/// 한 논리 기법 적용의 결과. 기법 이름, 근거, 대상 숫자, 배치/제거를 포함한다.
 /// placements 또는 eliminations 중 최소 하나는 비어있지 않아야 한다(init precondition).
-/// evidenceCells: 기법 성립 근거가 되는 셀 좌표 (row-major 정렬).
 /// focusValues: 기법이 다루는 숫자 (오름차순 중복 제거).
 /// placement로 인한 peer 비트 제거는 기계적 전파이므로 eliminations에 포함하지 않는다.
+///
+/// **`evidenceCells` → `patternCells` 개명(5-1단계)**: 옛 필드는 두 종류를 한 이름으로 담았다.
+/// (1) 패턴을 이루는 칸(pair 2칸, X-Wing 4칸)과 (2) 대상 칸 자신. single 계열은 (1)이 없어
+/// 빈자리에 **대상 칸을 넣었고**, 그 결과 `HintResolution`의 강조가 대상 칸 하나로 붕괴해
+/// "왜 그 값인가"를 어디에서도 말할 수 없었다. 이제 이 필드에는 (1)만 남고 single 계열은
+/// 빈 배열이며, "무엇이 후보를 지웠는가"는 `HintEngine`이 보드에서 재구성한다.
+/// 근거를 두 계층으로 나눈 기준: **솔버는 자기 탐색이 만든 사실만 싣고, 보드만 있으면
+/// 결정적으로 재구성되는 사실은 싣지 않는다.**
 nonisolated struct SolveStep: Sendable, Equatable {
     let technique: SolveTechnique
-    let evidenceCells: [CellPosition]
+    /// 기법의 패턴을 이루는 셀 좌표 (row-major 정렬).
+    /// single 계열(nakedSingle, hiddenSingle)은 패턴 칸이 없으므로 **빈 배열**이다.
+    let patternCells: [CellPosition]
+    /// 기법이 성립한 house. nakedSingle은 빈 배열(제약이 peer 집합이고 특정 unit이 아니다),
+    /// hiddenSingle·pair·pointing·box-line은 1개, X-Wing은 base 2줄, Swordfish는 base 3줄.
+    let constrainingHouses: [SolveHouse]
+    /// 제거가 적용되는 house. 문안이 이름으로 부르는 대상이다.
+    /// `constrainingHouses`와 같은 값이어도 비우지 않는다 — 빈 배열의 의미를
+    /// "해당 없음" 하나로 유지해야 문안이 `isEmpty` 분기 하나로 8기법을 덮는다.
+    /// placement 기법(single 2종)은 빈 배열이다.
+    let eliminatingHouses: [SolveHouse]
     let focusValues: [Int]
     let placements: [ValuePlacement]
     let eliminations: [CandidateElimination]
 
     nonisolated init(
         technique: SolveTechnique,
-        evidenceCells: [CellPosition],
+        patternCells: [CellPosition],
+        constrainingHouses: [SolveHouse] = [],
+        eliminatingHouses: [SolveHouse] = [],
         focusValues: [Int],
         placements: [ValuePlacement],
         eliminations: [CandidateElimination]
     ) {
         // 불변식: 최소 하나의 배치 또는 제거가 있어야 한다
-        precondition(!placements.isEmpty || !eliminations.isEmpty,
-                     "SolveStep은 최소 하나의 placement 또는 elimination이 필요합니다.")
+        precondition(
+            !placements.isEmpty || !eliminations.isEmpty,
+            "SolveStep은 최소 하나의 placement 또는 elimination이 필요합니다.")
         self.technique = technique
-        self.evidenceCells = evidenceCells.sorted()
+        self.patternCells = patternCells.sorted()
+        self.constrainingHouses = constrainingHouses
+        self.eliminatingHouses = eliminatingHouses
         self.focusValues = focusValues.sorted()
         self.placements = placements
         self.eliminations = eliminations
@@ -265,8 +336,9 @@ nonisolated enum Solver {
 
         var nodeCount = 0
         var solutionCount = 0
-        countBacktrack(board: board, upTo: upTo, found: &solutionCount,
-                       nodeCount: &nodeCount, nodeLimit: nodeLimit)
+        countBacktrack(
+            board: board, upTo: upTo, found: &solutionCount,
+            nodeCount: &nodeCount, nodeLimit: nodeLimit)
         if nodeCount >= nodeLimit && solutionCount < upTo {
             return .exhausted
         }
@@ -430,7 +502,7 @@ nonisolated enum Solver {
         for i in 0..<81 {
             guard board.cells[i].value == nil else { continue }
             let count = CandidateGrid.count(of: grid.masks[i])
-            if count == 0 { return .noSolution } // 후보 없는 빈 셀 = 모순
+            if count == 0 { return .noSolution }  // 후보 없는 빈 셀 = 모순
             if count < bestCount {
                 bestCount = count
                 bestIdx = i
@@ -449,8 +521,9 @@ nonisolated enum Solver {
         for value in candidates {
             var nextBoard = board
             nextBoard[row, col] = Cell(value: value, isGiven: false)
-            let result = backtrack(board: nextBoard, nodeCount: &nodeCount,
-                                   nodeLimit: nodeLimit, solution: &solution)
+            let result = backtrack(
+                board: nextBoard, nodeCount: &nodeCount,
+                nodeLimit: nodeLimit, solution: &solution)
             switch result {
             case .found: return .found
             case .exhausted: return .exhausted
@@ -481,7 +554,7 @@ nonisolated enum Solver {
         for i in 0..<81 {
             guard board.cells[i].value == nil else { continue }
             let count = CandidateGrid.count(of: grid.masks[i])
-            if count == 0 { return } // 모순
+            if count == 0 { return }  // 모순
             if count < bestCount {
                 bestCount = count
                 bestIdx = i
@@ -502,8 +575,9 @@ nonisolated enum Solver {
             if nodeCount > nodeLimit { return }
             var nextBoard = board
             nextBoard[row, col] = Cell(value: value, isGiven: false)
-            countBacktrack(board: nextBoard, upTo: upTo, found: &found,
-                           nodeCount: &nodeCount, nodeLimit: nodeLimit)
+            countBacktrack(
+                board: nextBoard, upTo: upTo, found: &found,
+                nodeCount: &nodeCount, nodeLimit: nodeLimit)
         }
     }
 }
@@ -574,7 +648,7 @@ private nonisolated struct SolvingState {
         // 3) 무결성 검증: 빈 셀의 mask가 0이면 모순 → 롤백
         for i in 0..<81 {
             if newBoard.cells[i].value == nil && newCandidates[i] == 0 {
-                return false // contradiction — 전체 롤백
+                return false  // contradiction — 전체 롤백
             }
         }
 
@@ -621,9 +695,13 @@ private nonisolated struct SolvingState {
             guard mask != 0 && (mask & (mask - 1)) == 0 else { continue }
             let value = mask.trailingZeroBitCount
             let pos = CellPosition(row: i / 9, column: i % 9)
+            // patternCells는 비어 있다. naked single에는 패턴이 없고, 대상 칸은 근거가 아니다.
+            // "무엇이 나머지 8개 후보를 지웠는가"는 HintEngine이 peer에서 재구성한다.
+            // constrainingHouses도 비어 있다 — 제약이 peer 집합 전체이고 특정 unit이 아니므로,
+            // 문안은 house를 부르지 않고 지운 칸을 열거한다.
             return SolveStep(
                 technique: .nakedSingle,
-                evidenceCells: [pos],
+                patternCells: [],
                 focusValues: [value],
                 placements: [ValuePlacement(position: pos, value: value)],
                 eliminations: []
@@ -636,38 +714,21 @@ private nonisolated struct SolvingState {
 
     /// 특정 행/열/박스에서 어떤 숫자가 한 셀에만 후보로 남아있는 경우.
     /// 해당 셀에 그 숫자를 배치한다.
+    /// 탐색 순서는 행 → 열 → 박스이고, **먼저 걸린 house가 채택된다.**
+    /// 같은 hidden single이 여러 house에서 동시에 성립할 수 있으므로 이 순서가 결과의 일부다.
+    /// 그래서 house를 step에 실어 보낸다 — 밖에서 이 순서를 복제하지 않게 하려는 것이다.
     private func findHiddenSingle() -> SolveStep? {
-        // 행 탐색
-        for row in 0..<9 {
-            if let step = findHiddenSingleInHouse(indices: (0..<9).map { row * 9 + $0 }) {
+        for house in SolveHouse.ordered {
+            if let step = findHiddenSingleInHouse(house) {
                 return step
-            }
-        }
-        // 열 탐색
-        for col in 0..<9 {
-            if let step = findHiddenSingleInHouse(indices: (0..<9).map { $0 * 9 + col }) {
-                return step
-            }
-        }
-        // 박스 탐색
-        for boxRow in 0..<3 {
-            for boxCol in 0..<3 {
-                var indices: [Int] = []
-                for r in 0..<3 {
-                    for c in 0..<3 {
-                        indices.append((boxRow * 3 + r) * 9 + (boxCol * 3 + c))
-                    }
-                }
-                if let step = findHiddenSingleInHouse(indices: indices) {
-                    return step
-                }
             }
         }
         return nil
     }
 
     /// house(행/열/박스) 내에서 hidden single을 찾는 헬퍼.
-    private func findHiddenSingleInHouse(indices: [Int]) -> SolveStep? {
+    private func findHiddenSingleInHouse(_ house: SolveHouse) -> SolveStep? {
+        let indices = house.indices
         for value in 1...9 {
             let bit = CandidateGrid.bit(for: value)
             var positions: [Int] = []
@@ -684,9 +745,13 @@ private nonisolated struct SolvingState {
                 let mask = candidates[idx]
                 if mask != 0 && (mask & (mask - 1)) == 0 { continue }
                 let pos = CellPosition(row: idx / 9, column: idx % 9)
+                // patternCells는 비어 있다(대상 칸은 근거가 아니다). 근거는 두 조각으로 나뉘고
+                // 둘 다 여기서 실을 수 없다: 성립 house는 실을 수 있지만(아래), "house의 다른
+                // 빈 칸에서 무엇이 이 값을 막았는가"는 보드에서 재구성되므로 HintEngine 몫이다.
                 return SolveStep(
                     technique: .hiddenSingle,
-                    evidenceCells: [pos],
+                    patternCells: [],
+                    constrainingHouses: [house],
                     focusValues: [value],
                     placements: [ValuePlacement(position: pos, value: value)],
                     eliminations: []
@@ -701,16 +766,16 @@ private nonisolated struct SolvingState {
     /// house 내에서 정확히 같은 2개 후보만 가진 2개 셀을 찾는다.
     /// 해당 house의 다른 셀에서 그 2개 숫자를 제거한다.
     private func findNakedPair() -> SolveStep? {
-        let houses = allHouses()
-        for house in houses {
-            if let step = findNakedPairInHouse(indices: house) {
+        for house in SolveHouse.ordered {
+            if let step = findNakedPairInHouse(house) {
                 return step
             }
         }
         return nil
     }
 
-    private func findNakedPairInHouse(indices: [Int]) -> SolveStep? {
+    private func findNakedPairInHouse(_ house: SolveHouse) -> SolveStep? {
+        let indices = house.indices
         // 후보가 정확히 2개인 셀 수집
         var pairCells: [(index: Int, mask: UInt16)] = []
         for idx in indices {
@@ -723,7 +788,7 @@ private nonisolated struct SolvingState {
 
         // 같은 mask를 가진 2개 셀 쌍 탐색
         for i in 0..<pairCells.count {
-            for j in (i+1)..<pairCells.count {
+            for j in (i + 1)..<pairCells.count {
                 guard pairCells[i].mask == pairCells[j].mask else { continue }
                 let pairMask = pairCells[i].mask
                 let pairValues = CandidateGrid.candidates(from: pairMask)
@@ -743,15 +808,21 @@ private nonisolated struct SolvingState {
                 }
 
                 if !eliminations.isEmpty {
-                    let pos1 = CellPosition(row: pairCells[i].index / 9,
-                                            column: pairCells[i].index % 9)
-                    let pos2 = CellPosition(row: pairCells[j].index / 9,
-                                            column: pairCells[j].index % 9)
+                    let pos1 = CellPosition(
+                        row: pairCells[i].index / 9,
+                        column: pairCells[i].index % 9)
+                    let pos2 = CellPosition(
+                        row: pairCells[j].index / 9,
+                        column: pairCells[j].index % 9)
                     // eliminations 내부 position row-major 정렬
                     let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                    // 제거는 같은 house의 다른 칸에서 일어난다. 두 값이 같아도 비우지 않는다
+                    // (빈 배열 = "해당 없음"이라는 의미를 하나로 유지).
                     return SolveStep(
                         technique: .nakedPair,
-                        evidenceCells: [pos1, pos2],
+                        patternCells: [pos1, pos2],
+                        constrainingHouses: [house],
+                        eliminatingHouses: [house],
                         focusValues: pairValues,
                         placements: [],
                         eliminations: sortedEliminations
@@ -767,18 +838,18 @@ private nonisolated struct SolvingState {
     /// house 내에서 2개 숫자가 정확히 같은 2개 셀에만 후보로 존재하는 경우.
     /// 해당 2개 셀에서 그 2개 숫자 외의 모든 후보를 제거한다.
     private func findHiddenPair() -> SolveStep? {
-        let houses = allHouses()
-        for house in houses {
-            if let step = findHiddenPairInHouse(indices: house) {
+        for house in SolveHouse.ordered {
+            if let step = findHiddenPairInHouse(house) {
                 return step
             }
         }
         return nil
     }
 
-    private func findHiddenPairInHouse(indices: [Int]) -> SolveStep? {
+    private func findHiddenPairInHouse(_ house: SolveHouse) -> SolveStep? {
+        let indices = house.indices
         // 각 숫자가 존재하는 셀 위치 수집
-        var valueCells: [Int: [Int]] = [:] // value → [cell indices in this house]
+        var valueCells: [Int: [Int]] = [:]  // value → [cell indices in this house]
         for idx in indices {
             guard board.cells[idx].value == nil else { continue }
             let mask = candidates[idx]
@@ -795,7 +866,7 @@ private nonisolated struct SolvingState {
 
         // 2개 숫자 조합 탐색
         for i in 0..<twoPlaceValues.count {
-            for j in (i+1)..<twoPlaceValues.count {
+            for j in (i + 1)..<twoPlaceValues.count {
                 let v1 = twoPlaceValues[i]
                 let v2 = twoPlaceValues[j]
                 // 같은 2개 셀에 존재해야 함
@@ -820,9 +891,15 @@ private nonisolated struct SolvingState {
                     let pos1 = CellPosition(row: cellIndices[0] / 9, column: cellIndices[0] % 9)
                     let pos2 = CellPosition(row: cellIndices[1] / 9, column: cellIndices[1] % 9)
                     let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                    // 제거 대상이 **패턴 칸 자신**이다(위 루프가 `for idx in cellIndices`).
+                    // 8기법 중 근거 집합과 대상 집합이 완전히 겹치는 유일한 경우이며,
+                    // 그래서 `HintResolution.hasEvidence`를 렌더 집합에서 파생하면 안 된다
+                    // (근거에서 대상을 빼면 이 기법만 근거 페이지를 잃는다).
                     return SolveStep(
                         technique: .hiddenPair,
-                        evidenceCells: [pos1, pos2],
+                        patternCells: [pos1, pos2],
+                        constrainingHouses: [house],
+                        eliminatingHouses: [house],
                         focusValues: [v1.value, v2.value].sorted(),
                         placements: [],
                         eliminations: sortedEliminations
@@ -881,9 +958,14 @@ private nonisolated struct SolvingState {
                                 CellPosition(row: $0 / 9, column: $0 % 9)
                             }
                             let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                            // 박스가 제약하고 행에서 제거된다 — 두 house가 서로 다른 기법이다.
+                            // 제거 칸이 1개일 수 있어(위 가드는 패턴 쪽에만 하한이 있다)
+                            // 제거 집합 기하만으로는 방향을 판별할 수 없다. 그래서 둘 다 싣는다.
                             return SolveStep(
                                 technique: .pointingPair,
-                                evidenceCells: evidence,
+                                patternCells: evidence,
+                                constrainingHouses: [.box(boxRow * 3 + boxCol)],
+                                eliminatingHouses: [.row(row)],
                                 focusValues: [value],
                                 placements: [],
                                 eliminations: sortedEliminations
@@ -912,7 +994,9 @@ private nonisolated struct SolvingState {
                             let sortedEliminations = eliminations.sorted { $0.position < $1.position }
                             return SolveStep(
                                 technique: .pointingPair,
-                                evidenceCells: evidence,
+                                patternCells: evidence,
+                                constrainingHouses: [.box(boxRow * 3 + boxCol)],
+                                eliminatingHouses: [.column(col)],
                                 focusValues: [value],
                                 placements: [],
                                 eliminations: sortedEliminations
@@ -935,7 +1019,7 @@ private nonisolated struct SolvingState {
         for row in 0..<9 {
             for value in 1...9 {
                 let bit = CandidateGrid.bit(for: value)
-                var boxCols: Set<Int> = [] // 이 값이 존재하는 박스 열 인덱스
+                var boxCols: Set<Int> = []  // 이 값이 존재하는 박스 열 인덱스
                 var cellsWithValue: [Int] = []
 
                 for col in 0..<9 {
@@ -972,9 +1056,12 @@ private nonisolated struct SolvingState {
                         CellPosition(row: $0 / 9, column: $0 % 9)
                     }
                     let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                    // pointing pair와 방향이 반대다: 줄이 제약하고 박스에서 제거된다.
                     return SolveStep(
                         technique: .boxLineReduction,
-                        evidenceCells: evidence,
+                        patternCells: evidence,
+                        constrainingHouses: [.row(row)],
+                        eliminatingHouses: [.box(boxRow * 3 + boxCol)],
                         focusValues: [value],
                         placements: [],
                         eliminations: sortedEliminations
@@ -1026,7 +1113,9 @@ private nonisolated struct SolvingState {
                     let sortedEliminations = eliminations.sorted { $0.position < $1.position }
                     return SolveStep(
                         technique: .boxLineReduction,
-                        evidenceCells: evidence,
+                        patternCells: evidence,
+                        constrainingHouses: [.column(col)],
+                        eliminatingHouses: [.box(boxRow * 3 + boxCol)],
                         focusValues: [value],
                         placements: [],
                         eliminations: sortedEliminations
@@ -1048,7 +1137,7 @@ private nonisolated struct SolvingState {
             let bit = CandidateGrid.bit(for: value)
 
             // 각 행에서 이 값의 후보 위치(열) 수집
-            var rowPositions: [Int: [Int]] = [:] // row → [columns]
+            var rowPositions: [Int: [Int]] = [:]  // row → [columns]
             for row in 0..<9 {
                 var cols: [Int] = []
                 for col in 0..<9 {
@@ -1066,13 +1155,15 @@ private nonisolated struct SolvingState {
             // 같은 열 쌍을 가진 2개 행 찾기
             let rows = rowPositions.keys.sorted()
             for i in 0..<rows.count {
-                for j in (i+1)..<rows.count {
-                    let r1 = rows[i], r2 = rows[j]
+                for j in (i + 1)..<rows.count {
+                    let r1 = rows[i]
+                    let r2 = rows[j]
                     let cols1 = rowPositions[r1]!
                     let cols2 = rowPositions[r2]!
                     guard cols1 == cols2 else { continue }
 
-                    let c1 = cols1[0], c2 = cols1[1]
+                    let c1 = cols1[0]
+                    let c2 = cols1[1]
 
                     // 해당 2개 열에서 r1, r2 이외의 셀에서 값 제거
                     var eliminations: [CandidateElimination] = []
@@ -1093,12 +1184,16 @@ private nonisolated struct SolvingState {
                             CellPosition(row: r1, column: c1),
                             CellPosition(row: r1, column: c2),
                             CellPosition(row: r2, column: c1),
-                            CellPosition(row: r2, column: c2)
+                            CellPosition(row: r2, column: c2),
                         ]
                         let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                        // base 2줄(행)이 제약하고 cross 2줄(열)에서 제거된다.
+                        // 단일 옵셔널 house로는 base 2개를 담을 수 없어 배열로 둔 이유가 여기다.
                         return SolveStep(
                             technique: .xWing,
-                            evidenceCells: evidence,
+                            patternCells: evidence,
+                            constrainingHouses: [.row(r1), .row(r2)],
+                            eliminatingHouses: [.column(c1), .column(c2)],
                             focusValues: [value],
                             placements: [],
                             eliminations: sortedEliminations
@@ -1108,7 +1203,7 @@ private nonisolated struct SolvingState {
             }
 
             // 열 기반 X-Wing: 2개 열에서 같은 2개 행에만 숫자가 후보인 경우
-            var colPositions: [Int: [Int]] = [:] // col → [rows]
+            var colPositions: [Int: [Int]] = [:]  // col → [rows]
             for col in 0..<9 {
                 var rows: [Int] = []
                 for row in 0..<9 {
@@ -1125,13 +1220,15 @@ private nonisolated struct SolvingState {
 
             let cols = colPositions.keys.sorted()
             for i in 0..<cols.count {
-                for j in (i+1)..<cols.count {
-                    let c1 = cols[i], c2 = cols[j]
+                for j in (i + 1)..<cols.count {
+                    let c1 = cols[i]
+                    let c2 = cols[j]
                     let rows1 = colPositions[c1]!
                     let rows2 = colPositions[c2]!
                     guard rows1 == rows2 else { continue }
 
-                    let r1 = rows1[0], r2 = rows1[1]
+                    let r1 = rows1[0]
+                    let r2 = rows1[1]
 
                     // 해당 2개 행에서 c1, c2 이외의 셀에서 값 제거
                     var eliminations: [CandidateElimination] = []
@@ -1152,12 +1249,15 @@ private nonisolated struct SolvingState {
                             CellPosition(row: r1, column: c1),
                             CellPosition(row: r1, column: c2),
                             CellPosition(row: r2, column: c1),
-                            CellPosition(row: r2, column: c2)
+                            CellPosition(row: r2, column: c2),
                         ]
                         let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                        // 열 기반: base 2줄(열)이 제약하고 cross 2줄(행)에서 제거된다.
                         return SolveStep(
                             technique: .xWing,
-                            evidenceCells: evidence,
+                            patternCells: evidence,
+                            constrainingHouses: [.column(c1), .column(c2)],
+                            eliminatingHouses: [.row(r1), .row(r2)],
                             focusValues: [value],
                             placements: [],
                             eliminations: sortedEliminations
@@ -1243,7 +1343,9 @@ private nonisolated struct SolvingState {
         for i in 0..<lines.count {
             for j in (i + 1)..<lines.count {
                 for k in (j + 1)..<lines.count {
-                    let base1 = lines[i].0, base2 = lines[j].0, base3 = lines[k].0
+                    let base1 = lines[i].0
+                    let base2 = lines[j].0
+                    let base3 = lines[k].0
                     // 세 라인의 cross 인덱스 합집합이 정확히 3개여야 한다.
                     var crossSet: Set<Int> = []
                     crossSet.formUnion(lines[i].1)
@@ -1259,9 +1361,10 @@ private nonisolated struct SolvingState {
                     for cross in crosses {
                         for other in 0..<9 {
                             if bases.contains(other) { continue }
-                            let idx: Int = isRowBased
-                                ? other * 9 + cross   // cross=col, other=row
-                                : cross * 9 + other   // cross=row, other=col
+                            let idx: Int =
+                                isRowBased
+                                ? other * 9 + cross  // cross=col, other=row
+                                : cross * 9 + other  // cross=row, other=col
                             guard board.cells[idx].value == nil else { continue }
                             if candidates[idx] & bit != 0 {
                                 let pos = CellPosition(row: idx / 9, column: idx % 9)
@@ -1277,16 +1380,23 @@ private nonisolated struct SolvingState {
                         var evidence: [CellPosition] = []
                         for (base, crossList) in lines where bases.contains(base) {
                             for cross in crossList {
-                                let (r, c) = isRowBased
+                                let (r, c) =
+                                    isRowBased
                                     ? (base, cross)
                                     : (cross, base)
                                 evidence.append(CellPosition(row: r, column: c))
                             }
                         }
                         let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                        // base 3줄이 제약하고 cross 3줄에서 제거된다. isRowBased가 어느 축인지
+                        // 결정하므로 방향을 배열의 case 종류로 그대로 표현한다.
+                        let constraining = bases.map { isRowBased ? SolveHouse.row($0) : .column($0) }
+                        let eliminating = crosses.map { isRowBased ? SolveHouse.column($0) : .row($0) }
                         return SolveStep(
                             technique: .swordfish,
-                            evidenceCells: evidence,
+                            patternCells: evidence,
+                            constrainingHouses: constraining,
+                            eliminatingHouses: eliminating,
                             focusValues: [value],
                             placements: [],
                             eliminations: sortedEliminations
@@ -1298,31 +1408,4 @@ private nonisolated struct SolvingState {
         return nil
     }
 
-    // MARK: - House 유틸리티
-
-    /// 모든 27개 house (9행 + 9열 + 9박스)의 인덱스 배열을 반환한다.
-    private func allHouses() -> [[Int]] {
-        var houses: [[Int]] = []
-        // 9개 행
-        for row in 0..<9 {
-            houses.append((0..<9).map { row * 9 + $0 })
-        }
-        // 9개 열
-        for col in 0..<9 {
-            houses.append((0..<9).map { $0 * 9 + col })
-        }
-        // 9개 박스
-        for boxRow in 0..<3 {
-            for boxCol in 0..<3 {
-                var indices: [Int] = []
-                for r in 0..<3 {
-                    for c in 0..<3 {
-                        indices.append((boxRow * 3 + r) * 9 + (boxCol * 3 + c))
-                    }
-                }
-                houses.append(indices)
-            }
-        }
-        return houses
-    }
 }

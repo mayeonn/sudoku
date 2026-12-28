@@ -31,6 +31,9 @@ struct HintBottomSheetView: View {
     /// 후보 제거 기법인데 플레이어가 지울 메모를 적어두지 않은 경우가 여기 해당한다.
     var canApply: Bool = true
 
+    /// "이전"을 그릴지(표시용). 전이 규칙은 `HintPage`가 소유하고 상위가 값으로 넘긴다.
+    var canGoBack: Bool = false
+
     var onNext: () -> Void = {}
     var onBack: () -> Void = {}
     var onApply: () -> Void = {}
@@ -39,35 +42,83 @@ struct HintBottomSheetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
-
-            switch page {
-            case .principle:
-                Text(principle)
-                    .font(.body)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("hint_principle")
-                Spacer(minLength: 0)
-                principleActions
-            case .conclusion:
+            // 가변 길이 문안만 스크롤한다. 버튼 행은 고정 — 스크롤 안에 넣으면 근거 페이지의
+            // 긴 문장에서 "적용"이 화면 밖으로 밀린다. 기존 `Spacer(minLength: 0)`는
+            // ScrollView가 그 역할을 대신하므로 삭제했다(둘을 함께 두면 남은 여백을 다툰다).
+            ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(HintTechniqueCopy.conclusion(for: resolution, language: language))
-                        .font(.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("hint_conclusion")
-                    Text(canApply
-                         ? HintTechniqueCopy.applyDescription(for: resolution, language: language)
-                         : HintTechniqueCopy.applyUnavailableNote(language: language))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    bodyText
                 }
-                Spacer(minLength: 0)
-                conclusionActions
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            actions
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("hint_sheet")
+    }
+
+    // MARK: - 페이지 본문
+
+    @ViewBuilder
+    private var bodyText: some View {
+        switch page {
+        case .principle:
+            Text(principle)
+                .font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("hint_principle")
+        case .evidence:
+            Text(HintTechniqueCopy.evidence(for: resolution, language: language))
+                .font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("hint_evidence")
+        case .conclusion:
+            Text(HintTechniqueCopy.conclusion(for: resolution, language: language))
+                .font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("hint_conclusion")
+            Text(
+                canApply
+                    ? HintTechniqueCopy.applyDescription(for: resolution, language: language)
+                    : HintTechniqueCopy.applyUnavailableNote(language: language)
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 버튼 집합은 `page`만의 함수다. 마지막 페이지에서만 "적용"이 나오고,
+    /// 첫 페이지가 아니면 "이전"이 붙는다. `hasEvidence`를 이 뷰가 알 필요가 없다.
+    @ViewBuilder
+    private var actions: some View {
+        HStack(spacing: 12) {
+            if canGoBack {
+                Button(action: onBack) {
+                    Text(HintTechniqueCopy.backAction(language: language))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("hint_back")
+            }
+            if page == .conclusion {
+                Button(action: onApply) {
+                    Text(HintTechniqueCopy.applyAction(language: language))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canApply)
+                .accessibilityIdentifier("hint_apply")
+            } else {
+                Button(action: onNext) {
+                    Text(HintTechniqueCopy.nextAction(language: language))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("hint_next")
+            }
+        }
     }
 
     // MARK: - 구성 요소
@@ -86,34 +137,6 @@ struct HintBottomSheetView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(HintTechniqueCopy.closeAction(language: language))
             .accessibilityIdentifier("hint_dismiss")
-        }
-    }
-
-    private var principleActions: some View {
-        Button(action: onNext) {
-            Text(HintTechniqueCopy.nextAction(language: language))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .accessibilityIdentifier("hint_next")
-    }
-
-    private var conclusionActions: some View {
-        HStack(spacing: 12) {
-            Button(action: onBack) {
-                Text(HintTechniqueCopy.backAction(language: language))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("hint_back")
-
-            Button(action: onApply) {
-                Text(HintTechniqueCopy.applyAction(language: language))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canApply)
-            .accessibilityIdentifier("hint_apply")
         }
     }
 
@@ -140,12 +163,14 @@ struct HintBottomSheetView: View {
 
 // MARK: - Preview
 
-#Preview("1페이지 / 논리 기법") {
+#Preview("1페이지 / 원리") {
     HintBottomSheetView(
         resolution: .logical(
             HintStep(
                 technique: .hiddenSingle,
-                evidenceIndices: [40],
+                evidence: [HintEvidence(index: 40, role: .pattern)],
+                constrainingHouses: [.row(4)],
+                eliminatingHouses: [],
                 focusValues: [7],
                 placements: [HintPlacement(index: 40, value: 7)],
                 eliminations: []
@@ -156,30 +181,66 @@ struct HintBottomSheetView: View {
     )
 }
 
-#Preview("2페이지 / 후보 제거 + 적용 불가") {
+#Preview("2페이지 / 근거 (Naked Single)") {
+    // 브리프 관측 사례 1: R1C1 = 6. 1열이 8·4·2·1·3·9·5를, 1행이 7을 지운다.
+    HintBottomSheetView(
+        resolution: .logical(
+            HintStep(
+                technique: .nakedSingle,
+                evidence: HintEngine.canonicalEvidence([
+                    HintEvidence(index: 45, role: .blocks(value: 1, blockedIndex: 0)),
+                    HintEvidence(index: 27, role: .blocks(value: 2, blockedIndex: 0)),
+                    HintEvidence(index: 54, role: .blocks(value: 3, blockedIndex: 0)),
+                    HintEvidence(index: 18, role: .blocks(value: 4, blockedIndex: 0)),
+                    HintEvidence(index: 72, role: .blocks(value: 5, blockedIndex: 0)),
+                    HintEvidence(index: 6, role: .blocks(value: 7, blockedIndex: 0)),
+                    HintEvidence(index: 9, role: .blocks(value: 8, blockedIndex: 0)),
+                    HintEvidence(index: 63, role: .blocks(value: 9, blockedIndex: 0)),
+                ]),
+                constrainingHouses: [],
+                eliminatingHouses: [],
+                focusValues: [6],
+                placements: [HintPlacement(index: 0, value: 6)],
+                eliminations: []
+            )
+        ),
+        page: .evidence,
+        language: .korean,
+        canGoBack: true
+    )
+}
+
+#Preview("3페이지 / 후보 제거 + 적용 불가") {
     HintBottomSheetView(
         resolution: .logical(
             HintStep(
                 technique: .nakedPair,
-                evidenceIndices: [0, 1],
+                evidence: [
+                    HintEvidence(index: 0, role: .pattern),
+                    HintEvidence(index: 1, role: .pattern),
+                ],
+                constrainingHouses: [.row(0)],
+                eliminatingHouses: [.row(0)],
                 focusValues: [3, 5],
                 placements: [],
                 eliminations: [
                     HintElimination(index: 2, values: [3]),
-                    HintElimination(index: 4, values: [3, 5])
+                    HintElimination(index: 4, values: [3, 5]),
                 ]
             )
         ),
         page: .conclusion,
         language: .korean,
-        canApply: false
+        canApply: false,
+        canGoBack: true
     )
 }
 
-#Preview("2페이지 / 정답 공개") {
+#Preview("2페이지 / 정답 공개 (근거 없음)") {
     HintBottomSheetView(
         resolution: .reveal(HintReveal(index: 20, value: 4)),
         page: .conclusion,
-        language: .english
+        language: .english,
+        canGoBack: true
     )
 }

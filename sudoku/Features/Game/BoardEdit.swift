@@ -48,7 +48,7 @@ struct BoardEdit: Equatable {
 
     /// 되돌림 대상 필드만 상태에 덮어쓴다.
     /// 이 타입에 존재하지 않는 누적값·종료 상태·퍼즐 정의는 그대로 유지된다.
-    /// hintTargetIndices도 대상이 아니다 — 힌트 강조는 시트 세션이 소유하며
+    /// hintHighlight도 대상이 아니다 — 힌트 강조는 시트 세션이 소유하며
     /// 시트를 닫을 때 비워지므로 undo가 되살릴 값이 아니다.
     func apply(to state: inout GameState) {
         state.values = values

@@ -20,7 +20,9 @@ struct GameView: View {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = { try PuzzleGenerator.generate(difficulty: $0) }
+        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
+            try PuzzleGenerator.generate(difficulty: $0)
+        }
     ) {
         _viewModel = State(
             initialValue: GameViewModel(
@@ -69,6 +71,10 @@ struct GameView: View {
                     }
                 }
             }
+            // 정렬을 힌트 세션에 따라 바꾸지 않는다. 두 레이아웃 모두 `Spacer`로 세로를
+            // 채우므로 이 alignment는 배치에 영향을 주지 않는다(portrait는 그리드-컨트롤 사이,
+            // landscape는 controls 열이 흡수한다). 시트 표시가 배치를 건드리지 않는 것이
+            // 5-1단계 실기 피드백("시트가 뜰 때 보드가 움직인다")에 대한 처방이다.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .sensoryFeedback(.warning, trigger: viewModel.rejectedPencilInput.tick) { _, _ in
@@ -81,6 +87,8 @@ struct GameView: View {
         }
         // 힌트 시트는 시스템 .sheet로 띄운다. 커스텀 오버레이는 관측된 실패가 없는 한 만들지 않는다.
         // detent를 낮게 잡아 강조된 셀이 시트에 가려질 확률을 줄인다.
+        // 5-1단계에서 `.medium`을 뺐다 — 그 detent에서는 위 상단 정렬로도 하단 2행이 가려지고,
+        // 유일한 존재 이유("잘린 문안을 더 보려고 끌어올린다")는 시트 본문 ScrollView가 없앴다.
         .sheet(isPresented: hintSheetBinding, onDismiss: viewModel.dismissHint) {
             // detent와 드래그 인디케이터는 `if let` **밖의** 항상 존재하는 컨테이너에 붙인다.
             // 안쪽에 붙이면 세션이 먼저 비워지는 프레임에서 content가 EmptyView가 되고
@@ -93,6 +101,7 @@ struct GameView: View {
                         page: session.page,
                         language: settings.language,
                         canApply: canApplyHint,
+                        canGoBack: session.canGoBack,
                         onNext: viewModel.handleHintNext,
                         onBack: viewModel.handleHintBack,
                         onApply: viewModel.handleHintApply,
@@ -100,7 +109,7 @@ struct GameView: View {
                     )
                 }
             }
-            .presentationDetents([.height(280), .medium])
+            .presentationDetents([.height(280)])
             .presentationDragIndicator(.visible)
         }
         .onAppear { viewModel.startIfNeeded() }
@@ -139,11 +148,28 @@ struct GameView: View {
         )
     }
 
+    /// 보드는 위, 컨트롤·배너는 아래로 고정한다. 남는 세로 여유는 그 사이에 둔다.
+    ///
+    /// `Spacer`가 필요한 이유(5-1단계 실기 피드백): 이 VStack에는 세로로 늘어나는 자식이
+    /// 하나도 없어서(`gridSection`은 `aspectRatio(1, .fit)`, 컨트롤은 `maxWidth`만, 배너는
+    /// 고정 높이) 스택 높이가 자식 합이고 화면 중앙에 떠 있었다. 그래서 그리드 하단이
+    /// `(H − C)/2`만큼 내려와 힌트 시트에 가려졌다.
+    ///
+    /// 처음에는 힌트 세션 동안에만 상단 정렬로 바꿨는데, 실기에서 시트가 뜰 때 보드가 움직이는
+    /// 것이 관측됐다(정렬 변경이 시트 표시 트랜잭션의 애니메이션에 얹힌다). 조건에 따라 배치가
+    /// 달라지는 구조 자체가 원인이므로 **분기를 없애고 항상 이 배치를 쓴다.** 힌트가 열려도
+    /// 레이아웃이 바뀌지 않으므로 움직임이 원리적으로 발생하지 않는다.
+    ///
+    /// 여유를 그리드와 컨트롤 **사이**에 두는 이유: 배너 위에 두면 넘버패드와 배너 사이가
+    /// 빈 구멍으로 보이고, 배너는 `.ignoresSafeArea(edges: .bottom)`으로 화면 바닥에 붙는
+    /// 전제이므로 아래로 밀 수 없다. 그리드는 폭 제한이라 `Spacer` 추가로 크기가 바뀌지 않는다
+    /// (`layoutPriority(1)`이 그리드에 먼저 제안을 배정하고 `Spacer`가 잔여를 흡수한다).
     private var portraitLayout: some View {
         VStack(spacing: 0) {
             headerSection
             gridSection
                 .layoutPriority(1)
+            Spacer(minLength: 0)
             controlsSection
             AdBannerPlaceholderView()
         }

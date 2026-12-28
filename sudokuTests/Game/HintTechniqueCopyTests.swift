@@ -10,6 +10,7 @@
 
 import Foundation
 import Testing
+
 @testable import sudoku
 
 @MainActor
@@ -22,10 +23,12 @@ struct HintTechniqueCopyTests {
             for technique in SolveTechnique.allCases {
                 let title = HintTechniqueCopy.title(for: technique, language: language)
                 let principle = HintTechniqueCopy.principle(for: technique, language: language)
-                #expect(!title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        "title 누락: \(technique) / \(language)")
-                #expect(!principle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        "principle 누락: \(technique) / \(language)")
+                #expect(
+                    !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "title 누락: \(technique) / \(language)")
+                #expect(
+                    !principle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "principle 누락: \(technique) / \(language)")
             }
         }
     }
@@ -51,11 +54,12 @@ struct HintTechniqueCopyTests {
                 HintTechniqueCopy.nextAction(language: language),
                 HintTechniqueCopy.backAction(language: language),
                 HintTechniqueCopy.applyAction(language: language),
-                HintTechniqueCopy.closeAction(language: language)
+                HintTechniqueCopy.closeAction(language: language),
             ]
             for string in strings {
-                #expect(!string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        "빈 문안: \(language)")
+                #expect(
+                    !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "빈 문안: \(language)")
             }
         }
     }
@@ -72,7 +76,9 @@ struct HintTechniqueCopyTests {
         let resolution = HintResolution.logical(
             HintStep(
                 technique: .nakedSingle,
-                evidenceIndices: [40],
+                evidence: [HintEvidence(index: 39, role: .blocks(value: 3, blockedIndex: 40))],
+                constrainingHouses: [],
+                eliminatingHouses: [],
                 focusValues: [7],
                 placements: [HintPlacement(index: 40, value: 7)],
                 eliminations: []
@@ -82,8 +88,9 @@ struct HintTechniqueCopyTests {
             let text = HintTechniqueCopy.conclusion(for: resolution, language: language)
             #expect(text.contains(HintTechniqueCopy.cellName(40, language: language)))
             #expect(text.contains("7"))
-            #expect(HintTechniqueCopy.applyDescription(for: resolution, language: language)
-                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            #expect(
+                HintTechniqueCopy.applyDescription(for: resolution, language: language)
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         }
     }
 
@@ -91,14 +98,16 @@ struct HintTechniqueCopyTests {
         let resolution = HintResolution.logical(
             HintStep(
                 technique: .xWing,
-                evidenceIndices: [0, 1, 2, 3],
+                evidence: [0, 1, 2, 3].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.row(0), .row(1)],
+                eliminatingHouses: [.column(1), .column(3)],
                 focusValues: [4],
                 placements: [],
                 eliminations: [
                     HintElimination(index: 10, values: [4]),
                     HintElimination(index: 20, values: [4]),
                     HintElimination(index: 30, values: [4]),
-                    HintElimination(index: 40, values: [4])
+                    HintElimination(index: 40, values: [4]),
                 ]
             )
         )
@@ -125,12 +134,14 @@ struct HintTechniqueCopyTests {
         let resolution = HintResolution.logical(
             HintStep(
                 technique: .nakedPair,
-                evidenceIndices: [0, 4],
+                evidence: [0, 4].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.row(0)],
+                eliminatingHouses: [.row(0)],
                 focusValues: [3, 5],
                 placements: [],
                 eliminations: [
                     HintElimination(index: 2, values: [3]),
-                    HintElimination(index: 6, values: [5])
+                    HintElimination(index: 6, values: [5]),
                 ]
             )
         )
@@ -168,6 +179,144 @@ struct HintTechniqueCopyTests {
         }
     }
 
+    // MARK: - 근거 문안 (5-1단계)
+
+    /// 8기법 × 2언어 모두 근거 문안이 비어 있지 않다.
+    /// `SolveTechnique.allCases` 기반이므로 기법이 추가되면 이 테스트가 문안 누락을 잡는다.
+    @Test func everyTechniqueHasNonEmptyEvidenceCopyInEveryLanguage() {
+        for technique in SolveTechnique.allCases {
+            let resolution = HintResolution.logical(Self.evidenceFixture(for: technique))
+            for language in AppSettings.Language.allCases {
+                let text = HintTechniqueCopy.evidence(for: resolution, language: language)
+                #expect(
+                    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "\(technique) / \(language) 근거 문안이 비어 있다"
+                )
+            }
+        }
+    }
+
+    /// Naked Single 근거는 지운 값들을 대상 칸과의 관계(행/열/박스)로 묶어 부른다.
+    /// 브리프 관측 사례 1(R1C1 = 6, 1열이 8·4·2·1·3·9·5, 1행이 7)을 그대로 쓴다.
+    @Test func nakedSingleEvidenceNamesHousesAndErasedValues() {
+        // 값 7은 같은 행(R1C7 = index 6), 나머지는 같은 열.
+        let evidence = HintEngine.canonicalEvidence([
+            HintEvidence(index: 45, role: .blocks(value: 1, blockedIndex: 0)),
+            HintEvidence(index: 27, role: .blocks(value: 2, blockedIndex: 0)),
+            HintEvidence(index: 54, role: .blocks(value: 3, blockedIndex: 0)),
+            HintEvidence(index: 18, role: .blocks(value: 4, blockedIndex: 0)),
+            HintEvidence(index: 72, role: .blocks(value: 5, blockedIndex: 0)),
+            HintEvidence(index: 6, role: .blocks(value: 7, blockedIndex: 0)),
+            HintEvidence(index: 9, role: .blocks(value: 8, blockedIndex: 0)),
+            HintEvidence(index: 63, role: .blocks(value: 9, blockedIndex: 0)),
+        ])
+        let resolution = HintResolution.logical(
+            HintStep(
+                technique: .nakedSingle,
+                evidence: evidence,
+                constrainingHouses: [],
+                eliminatingHouses: [],
+                focusValues: [6],
+                placements: [HintPlacement(index: 0, value: 6)],
+                eliminations: []
+            )
+        )
+
+        let korean = HintTechniqueCopy.evidence(for: resolution, language: .korean)
+        // 두 unit을 이름으로 부르고, 각 unit이 지운 값만 그 절에 적는다.
+        #expect(korean.contains("1행에 이미 7"))
+        #expect(korean.contains("1열에 이미 1, 2, 3, 4, 5, 8, 9"))
+        // 대상 칸과 남은 후보, 지운 개수를 함께 말한다.
+        #expect(korean.contains("1행 1열"))
+        #expect(korean.contains("8개"))
+        #expect(korean.contains("6"))
+
+        let english = HintTechniqueCopy.evidence(for: resolution, language: .english)
+        #expect(english.contains("row 1 already has 7"))
+        #expect(english.contains("column 1 already has 1, 2, 3, 4, 5, 8, 9"))
+        #expect(english.contains("R1C1"))
+    }
+
+    /// Hidden Single 근거는 blocker를 **한 번만** 부르고 막힌 칸들을 열거한다.
+    /// blocker 하나가 여러 칸을 막는 경우가 흔해서(같은 열의 값 하나가 대상 행의 여러 칸을 막는다)
+    /// 그룹핑 없이는 같은 문구가 반복된다.
+    @Test func hiddenSingleEvidenceGroupsRepeatedBlockerOnce() {
+        // R5C1(index 36)의 7이 1행의 두 칸(index 1, 2)을 동시에 막는 상황.
+        let resolution = HintResolution.logical(
+            HintStep(
+                technique: .hiddenSingle,
+                evidence: HintEngine.canonicalEvidence([
+                    HintEvidence(index: 1, role: .pattern),
+                    HintEvidence(index: 2, role: .pattern),
+                    HintEvidence(index: 36, role: .blocks(value: 7, blockedIndex: 1)),
+                    HintEvidence(index: 36, role: .blocks(value: 7, blockedIndex: 2)),
+                ]),
+                constrainingHouses: [.row(0)],
+                eliminatingHouses: [],
+                focusValues: [7],
+                placements: [HintPlacement(index: 5, value: 7)],
+                eliminations: []
+            )
+        )
+
+        let korean = HintTechniqueCopy.evidence(for: resolution, language: .korean)
+        let blocker = HintTechniqueCopy.cellName(36, language: .korean)
+        // blocker 문구가 한 번만 등장한다.
+        #expect(korean.components(separatedBy: "\(blocker)의 7").count - 1 == 1)
+        // 막힌 두 칸이 모두 열거된다.
+        #expect(korean.contains(HintTechniqueCopy.cellName(1, language: .korean)))
+        #expect(korean.contains(HintTechniqueCopy.cellName(2, language: .korean)))
+        // 성립 house와 결론 칸을 이름으로 부른다.
+        #expect(korean.contains("1행"))
+        #expect(korean.contains(HintTechniqueCopy.cellName(5, language: .korean)))
+    }
+
+    /// Pointing Pair는 제약 house(박스)와 제거 house(줄)를 **둘 다** 이름으로 부른다.
+    /// 한 배열만 싣고 나머지를 기하로 유도하는 설계를 배제한 근거를 문안 쪽에서 고정한다.
+    @Test func pointingPairEvidenceNamesBothHouses() {
+        let resolution = HintResolution.logical(
+            HintStep(
+                technique: .pointingPair,
+                evidence: [0, 2].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.box(0)],
+                eliminatingHouses: [.row(0)],
+                focusValues: [3],
+                placements: [],
+                eliminations: [HintElimination(index: 4, values: [3])]
+            )
+        )
+        for language in AppSettings.Language.allCases {
+            let text = HintTechniqueCopy.evidence(for: resolution, language: language)
+            #expect(text.contains(HintTechniqueCopy.houseName(.box(0), language: language)))
+            #expect(text.contains(HintTechniqueCopy.houseName(.row(0), language: language)))
+        }
+    }
+
+    /// 정답 공개·불가 경로는 근거가 없다. 없는 근거를 지어내지 않는다.
+    @Test func revealAndUnavailableHaveEmptyEvidenceCopy() {
+        for language in AppSettings.Language.allCases {
+            #expect(
+                HintTechniqueCopy.evidence(
+                    for: .reveal(HintReveal(index: 20, value: 4)), language: language
+                ).isEmpty)
+            #expect(HintTechniqueCopy.evidence(for: .unavailable, language: language).isEmpty)
+        }
+    }
+
+    // MARK: - House 표기
+
+    @Test func houseNameIsOneBased() {
+        #expect(HintTechniqueCopy.houseName(.row(0), language: .korean) == "1행")
+        #expect(HintTechniqueCopy.houseName(.row(8), language: .english) == "row 9")
+        #expect(HintTechniqueCopy.houseName(.column(4), language: .korean) == "5열")
+        #expect(HintTechniqueCopy.houseName(.column(4), language: .english) == "column 5")
+        #expect(HintTechniqueCopy.houseName(.box(0), language: .korean) == "1~3행 × 1~3열 박스")
+        #expect(HintTechniqueCopy.houseName(.box(4), language: .korean) == "4~6행 × 4~6열 박스")
+        #expect(
+            HintTechniqueCopy.houseName(.box(8), language: .english)
+                == "the box at rows 7-9, columns 7-9")
+    }
+
     // MARK: - 좌표 표기
 
     @Test func cellNameIsOneBased() {
@@ -175,5 +324,87 @@ struct HintTechniqueCopyTests {
         #expect(HintTechniqueCopy.cellName(0, language: .english) == "R1C1")
         #expect(HintTechniqueCopy.cellName(80, language: .korean) == "9행 9열")
         #expect(HintTechniqueCopy.cellName(80, language: .english) == "R9C9")
+    }
+
+    // MARK: - 픽스처
+
+    /// 기법별 최소 근거 픽스처. 문안 조립에 필요한 필드만 채운다.
+    private static func evidenceFixture(for technique: SolveTechnique) -> HintStep {
+        switch technique {
+        case .nakedSingle:
+            return HintStep(
+                technique: technique,
+                evidence: [HintEvidence(index: 9, role: .blocks(value: 8, blockedIndex: 0))],
+                constrainingHouses: [],
+                eliminatingHouses: [],
+                focusValues: [6],
+                placements: [HintPlacement(index: 0, value: 6)],
+                eliminations: []
+            )
+        case .hiddenSingle:
+            return HintStep(
+                technique: technique,
+                evidence: [
+                    HintEvidence(index: 1, role: .pattern),
+                    HintEvidence(index: 36, role: .blocks(value: 7, blockedIndex: 1)),
+                ],
+                constrainingHouses: [.row(0)],
+                eliminatingHouses: [],
+                focusValues: [7],
+                placements: [HintPlacement(index: 5, value: 7)],
+                eliminations: []
+            )
+        case .nakedPair, .hiddenPair:
+            return HintStep(
+                technique: technique,
+                evidence: [0, 1].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.row(0)],
+                eliminatingHouses: [.row(0)],
+                focusValues: [3, 5],
+                placements: [],
+                eliminations: [HintElimination(index: 2, values: [3])]
+            )
+        case .pointingPair:
+            return HintStep(
+                technique: technique,
+                evidence: [0, 2].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.box(0)],
+                eliminatingHouses: [.row(0)],
+                focusValues: [3],
+                placements: [],
+                eliminations: [HintElimination(index: 4, values: [3])]
+            )
+        case .boxLineReduction:
+            return HintStep(
+                technique: technique,
+                evidence: [0, 1].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.row(0)],
+                eliminatingHouses: [.box(0)],
+                focusValues: [3],
+                placements: [],
+                eliminations: [HintElimination(index: 10, values: [3])]
+            )
+        case .xWing:
+            return HintStep(
+                technique: technique,
+                evidence: [0, 2, 18, 20].map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.row(0), .row(2)],
+                eliminatingHouses: [.column(0), .column(2)],
+                focusValues: [4],
+                placements: [],
+                eliminations: [HintElimination(index: 36, values: [4])]
+            )
+        case .swordfish:
+            return HintStep(
+                technique: technique,
+                evidence: [0, 2, 4, 18, 20, 22, 36, 38, 40]
+                    .map { HintEvidence(index: $0, role: .pattern) },
+                constrainingHouses: [.row(0), .row(2), .row(4)],
+                eliminatingHouses: [.column(0), .column(2), .column(4)],
+                focusValues: [7],
+                placements: [],
+                eliminations: [HintElimination(index: 54, values: [7])]
+            )
+        }
     }
 }

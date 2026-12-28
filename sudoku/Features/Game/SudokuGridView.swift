@@ -92,10 +92,12 @@ struct SudokuGridView: View {
             let (row, column) = (index / 9, index % 9)
             cellView(index: index, cellSize: cellSize)
                 .frame(width: cellSize, height: cellSize)
-                .modifier(RejectedCellShake(
-                    tick: rejectionTick,
-                    isRejected: rejectedIndices.contains(index)
-                ))
+                .modifier(
+                    RejectedCellShake(
+                        tick: rejectionTick,
+                        isRejected: rejectedIndices.contains(index)
+                    )
+                )
                 .offset(
                     x: CGFloat(column) * cellSize,
                     y: CGFloat(row) * cellSize
@@ -109,6 +111,13 @@ struct SudokuGridView: View {
         return ZStack {
             Rectangle()
                 .fill(backgroundColor(for: state))
+            // 힌트 대상에만 테두리를 얹는다. 근거와 대상을 불투명도(0.35 vs 0.15)만으로
+            // 구분하면 다크 모드에서 한 덩어리로 보일 수 있으므로 대상에 두 번째 시각 채널을
+            // 준다. 대상은 보통 1~2칸이라 비용이 작다.
+            if state == .hintTarget {
+                Rectangle()
+                    .strokeBorder(Color.yellow, lineWidth: max(1.5, cellSize * 0.06))
+            }
             cellContent(index: index, cellSize: cellSize)
         }
         // UI 테스트용 칸 식별자. index는 0~80이며 행 = index / 9, 열 = index % 9.
@@ -245,6 +254,11 @@ struct SudokuGridView: View {
             return Color.accentColor.opacity(0.08)
         case .sameNumber:
             return Color.accentColor.opacity(0.18)
+        case .hintEvidence:
+            // 대상과 같은 색조의 옅은 채움. "같은 설명에 속한다"를 색조가, 역할을 채움 강도와
+            // 대상 쪽 테두리(cellView의 overlay)가 전달한다. 새 색조를 도입하지 않는 이유:
+            // accent(선택·관련·동일숫자) / red(오답) / yellow(힌트) 어휘가 이미 확립돼 있다.
+            return Color.yellow.opacity(0.15)
         case .hintTarget:
             return Color.yellow.opacity(0.35)
         case .selected:

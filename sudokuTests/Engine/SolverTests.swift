@@ -158,16 +158,142 @@ struct SolverTests {
 
     // MARK: - SolveStep 구조화 테스트
 
-    @Test func solveStepEvidenceCellsAreSorted() {
+    @Test func solveStepPatternCellsAreSorted() {
         let step = SolveStep(
             technique: .nakedPair,
-            evidenceCells: [CellPosition(row: 5, column: 3), CellPosition(row: 2, column: 1)],
+            patternCells: [CellPosition(row: 5, column: 3), CellPosition(row: 2, column: 1)],
+            constrainingHouses: [.row(2)],
+            eliminatingHouses: [.row(2)],
             focusValues: [7, 3],
             placements: [],
             eliminations: [CandidateElimination(position: CellPosition(row: 0, column: 0), values: [3])]
         )
-        #expect(step.evidenceCells == [CellPosition(row: 2, column: 1), CellPosition(row: 5, column: 3)])
+        #expect(step.patternCells == [CellPosition(row: 2, column: 1), CellPosition(row: 5, column: 3)])
         #expect(step.focusValues == [3, 7])
+        // house는 솔버가 고른 순서를 그대로 보존한다(X-Wing의 base 2줄 순서가 의미를 가진다).
+        #expect(step.constrainingHouses == [.row(2)])
+        #expect(step.eliminatingHouses == [.row(2)])
+    }
+
+    // MARK: - 성립 house 적재 (5-1단계)
+
+    /// single 계열은 패턴 칸이 없다. 옛 `evidenceCells`에는 **대상 칸 자신**이 들어가 있어
+    /// 힌트 강조가 한 칸으로 붕괴했고, 그것이 5-1단계가 고친 결함이다.
+    @Test func singleTechniquesCarryNoPatternCells() {
+        // 40번 칸만 비운 보드 → naked single.
+        let solved = (0..<81).map { index -> Int in
+            let (row, column) = (index / 9, index % 9)
+            return ((row * 3 + row / 3 + column) % 9) + 1
+        }
+        var cells = solved.map { Cell(value: $0, isGiven: true) }
+        cells[40] = Cell(value: nil, isGiven: false)
+        let step = Solver.nextLogicalStep(board: Board(cells: cells))
+
+        #expect(step?.technique == .nakedSingle)
+        #expect(step?.patternCells.isEmpty == true)
+        // naked single의 제약은 peer 집합 전체이고 특정 unit이 아니다.
+        #expect(step?.constrainingHouses.isEmpty == true)
+        #expect(step?.eliminatingHouses.isEmpty == true)
+        #expect(step?.placements.first?.position.index == 40)
+    }
+
+    /// Hidden Single은 **성립한 house를 실어 보낸다.** 탐색 순서(행 → 열 → 박스)에서 먼저
+    /// 걸린 house가 채택되므로 이 값은 밖에서 복원할 수 없고, 근거 문안이 이름으로 부른다.
+    @Test func hiddenSingleReportsTheHouseItWasFoundIn() {
+        let board = makeBoard(
+            "100300728002701069700200015001600804500400103040017652217000546090576231635124987"
+        )
+        let analysis = Solver.analyzeDifficulty(board: board)
+        let hiddenSingles = analysis.steps.filter { $0.technique == .hiddenSingle }
+        #expect(!hiddenSingles.isEmpty)
+        for step in hiddenSingles {
+            // house가 정확히 1개이고, 배치 대상 칸이 그 house에 속한다.
+            #expect(step.constrainingHouses.count == 1)
+            guard let house = step.constrainingHouses.first,
+                let target = step.placements.first?.position.index
+            else { continue }
+            #expect(house.indices.contains(target))
+            // placement 기법이므로 제거 house는 없다.
+            #expect(step.eliminatingHouses.isEmpty)
+        }
+    }
+
+    /// Pointing Pair는 박스가 제약하고 줄에서 제거된다.
+    /// Box-Line Reduction은 그 반대다. 두 house가 서로 다르다는 것이 두 배열을 둔 이유다.
+    @Test func pointingAndBoxLineCarryOppositeHouseRoles() {
+        let board = makeBoard(
+            "200039675000060492690702831406020000102980006930600120000090260520306010069210503"
+        )
+        let analysis = Solver.analyzeDifficulty(board: board)
+
+        for step in analysis.steps where step.technique == .pointingPair {
+            #expect(step.constrainingHouses.count == 1)
+            #expect(step.eliminatingHouses.count == 1)
+            if case .box = step.constrainingHouses[0] {
+            } else {
+                Issue.record("pointingPair의 constraining house는 박스여야 한다")
+            }
+            if case .box = step.eliminatingHouses[0] {
+                Issue.record("pointingPair의 eliminating house는 행 또는 열이어야 한다")
+            }
+        }
+        for step in analysis.steps where step.technique == .boxLineReduction {
+            #expect(step.constrainingHouses.count == 1)
+            #expect(step.eliminatingHouses.count == 1)
+            if case .box = step.constrainingHouses[0] {
+                Issue.record("boxLineReduction의 constraining house는 행 또는 열이어야 한다")
+            }
+            if case .box = step.eliminatingHouses[0] {
+            } else {
+                Issue.record("boxLineReduction의 eliminating house는 박스여야 한다")
+            }
+        }
+    }
+
+    /// 기법별 house 적재 규격을 한 표로 고정한다.
+    /// 기법이 추가되면 이 테스트가 그 기법의 규격을 명시하도록 강제한다.
+    @Test func houseCardinalityMatchesTechniqueSpec() {
+        let boards = [
+            "100300728002701069700200015001600804500400103040017652217000546090576231635124987",
+            "200039675000060492690702831406020000102980006930600120000090260520306010069210503",
+            "086120050149605802052900100461752008593846200827319645635201480278403500914500020",
+        ]
+        for raw in boards {
+            for step in Solver.analyzeDifficulty(board: makeBoard(raw)).steps {
+                switch step.technique {
+                case .nakedSingle:
+                    #expect(step.constrainingHouses.isEmpty)
+                    #expect(step.eliminatingHouses.isEmpty)
+                case .hiddenSingle:
+                    #expect(step.constrainingHouses.count == 1)
+                    #expect(step.eliminatingHouses.isEmpty)
+                case .nakedPair, .hiddenPair, .pointingPair, .boxLineReduction:
+                    #expect(step.constrainingHouses.count == 1)
+                    #expect(step.eliminatingHouses.count == 1)
+                case .xWing:
+                    #expect(step.constrainingHouses.count == 2)
+                    #expect(step.eliminatingHouses.count == 2)
+                case .swordfish:
+                    #expect(step.constrainingHouses.count == 3)
+                    #expect(step.eliminatingHouses.count == 3)
+                }
+            }
+        }
+    }
+
+    /// `SolveHouse.indices`가 순수 기하로 옳은지. 탐색이 이 값을 쓰므로 여기서 고정한다.
+    @Test func solveHouseIndicesCoverTheirUnit() {
+        #expect(SolveHouse.row(2).indices == Array(18..<27))
+        #expect(SolveHouse.column(3).indices == (0..<9).map { $0 * 9 + 3 })
+        // box 4 = 가운데 박스(4~6행 × 4~6열, 0-based 3~5)
+        #expect(SolveHouse.box(4).indices == [30, 31, 32, 39, 40, 41, 48, 49, 50])
+        // 27개 house가 각 칸을 정확히 3번 덮는다.
+        var coverage = Array(repeating: 0, count: 81)
+        for house in SolveHouse.ordered {
+            for index in house.indices { coverage[index] += 1 }
+        }
+        #expect(coverage.allSatisfy { $0 == 3 })
+        #expect(SolveHouse.ordered.count == 27)
     }
 
     // MARK: - Naked Pair → Naked Single 진행 테스트 (누적 SolvingState)
@@ -198,7 +324,7 @@ struct SolverTests {
 
     // MARK: - X-Wing 테스트
 
-    @Test func xWingDetectedWithFourEvidenceCells() {
+    @Test func xWingDetectedWithFourPatternCells() {
         // 실제 생성 퍼즐(hard, seed=5)의 풀이 도중 스냅샷 보드에서
         // 첫 논리 step이 X-Wing으로 탐지된다.
         // 근거 셀 정확히 4개, focus 값, 모든 제거 위치를 검증한다.
@@ -209,9 +335,9 @@ struct SolverTests {
 
         #expect(step?.technique == .xWing)
         // 근거 셀은 정확히 4개 (두 행/열의 교차 4점)
-        #expect(step?.evidenceCells.count == 4)
+        #expect(step?.patternCells.count == 4)
         #expect(
-            step?.evidenceCells == [
+            step?.patternCells == [
                 CellPosition(row: 4, column: 5),
                 CellPosition(row: 4, column: 7),
                 CellPosition(row: 8, column: 5),
@@ -231,7 +357,7 @@ struct SolverTests {
 
     // MARK: - Swordfish 테스트
 
-    @Test func swordfishDetectedWithSixEvidenceCells() {
+    @Test func swordfishDetectedWithSixPatternCells() {
         // 실제 생성 퍼즐(hard, seed=90)의 풀이 도중 스냅샷 보드에서
         // 첫 논리 step이 Swordfish로 탐지된다.
         //
@@ -252,7 +378,7 @@ struct SolverTests {
         #expect(step?.placements.isEmpty == true)
         // 근거 셀: 3개 행 × 해당 행의 후보 열 (row-major 정렬)
         #expect(
-            step?.evidenceCells == [
+            step?.patternCells == [
                 CellPosition(row: 1, column: 4),
                 CellPosition(row: 1, column: 7),
                 CellPosition(row: 4, column: 7),

@@ -14,6 +14,7 @@
 
 import Foundation
 import Testing
+
 @testable import sudoku
 
 @MainActor
@@ -22,9 +23,16 @@ struct GameViewModelHintTests {
     // MARK: - 소모 정책
 
     /// 힌트는 **시트가 열리는 순간** 1개 소모한다. 잔여가 0이면 다시 열 수 없다.
+    ///
+    /// 픽스처는 잔여가 정확히 1개인 상태에서 시작한다(`hintsUsed = allowance - 1`).
+    /// 지급량 상수를 하드코딩하지 않는 이유: "1개만 소모한다"와 "잔여 0이면 재오픈이 막힌다"는
+    /// 두 단정이 `freeHintAllowance` 값과 독립이어야 한다. 상수를 적어두면 지급량을 바꿀 때마다
+    /// 이 테스트가 정책 변경을 회귀로 오보한다.
     @Test func openingHintConsumesExactlyOneFreeHintAndBlocksReopen() async {
         let repo = FakeHintRepository()
-        let model = GameViewModel(restoredState: Self.singleEmptyCellState(), repository: repo)
+        var state = Self.singleEmptyCellState()
+        state.hintsUsed = GameState.freeHintAllowance - 1
+        let model = GameViewModel(restoredState: state, repository: repo)
 
         #expect(model.hintCount == 1)
         #expect(model.canUseHint)
@@ -32,7 +40,7 @@ struct GameViewModelHintTests {
         model.requestHint()
         await model.hintTask?.value
 
-        #expect(model.state?.hintsUsed == 1)
+        #expect(model.state?.hintsUsed == GameState.freeHintAllowance)
         #expect(model.hintCount == 0)
         #expect(model.hintSession != nil)
         #expect(!model.isResolvingHint)
@@ -46,7 +54,7 @@ struct GameViewModelHintTests {
         // 쓰면 이미 끝난 첫 Task를 기다리는 공허한 표현이 되므로 교체되지 않았음을 직접 단정한다.
         #expect(model.hintTask == firstTask)
         #expect(!model.isResolvingHint)
-        #expect(model.state?.hintsUsed == 1)
+        #expect(model.state?.hintsUsed == GameState.freeHintAllowance)
         #expect(model.hintSession == nil)
     }
 
@@ -76,7 +84,7 @@ struct GameViewModelHintTests {
         await model.hintTask?.value
 
         #expect(model.state?.hintsUsed == 0)
-        #expect(model.hintCount == 1)
+        #expect(model.hintCount == GameState.freeHintAllowance)
         #expect(model.hintSession == nil)
         #expect(!model.isResolvingHint)
         #expect(model.canUseHint)
@@ -116,8 +124,8 @@ struct GameViewModelHintTests {
         model.requestHint()
         #expect(model.isResolvingHint)
         let firstTask = model.hintTask
-        #expect(!model.canUseHint) // 해석 중이므로 게이트가 닫혀 있다.
-        model.requestHint() // 막힌다 → hintTask가 교체되지 않는다.
+        #expect(!model.canUseHint)  // 해석 중이므로 게이트가 닫혀 있다.
+        model.requestHint()  // 막힌다 → hintTask가 교체되지 않는다.
         #expect(model.hintTask == firstTask)
 
         await model.hintTask?.value
@@ -205,14 +213,14 @@ struct GameViewModelHintTests {
 
         model.requestHint()
         await model.hintTask?.value
-        #expect(model.state?.hintTargetIndices.isEmpty == false)
+        #expect(model.state?.hintHighlight.isEmpty == false)
 
         model.dismissHint()
         #expect(model.hintSession == nil)
-        #expect(model.state?.hintTargetIndices.isEmpty == true)
+        #expect(model.state?.hintHighlight.isEmpty == true)
 
         let saves = repo.savedStates.count
-        model.dismissHint() // 두 번째 호출은 아무 일도 하지 않는다.
+        model.dismissHint()  // 두 번째 호출은 아무 일도 하지 않는다.
         #expect(model.hintSession == nil)
         #expect(repo.savedStates.count == saves)
     }
@@ -234,6 +242,7 @@ struct GameViewModelHintTests {
 
     // MARK: - 페이지 전이
 
+    /// 논리 기법에는 근거 페이지가 있으므로 3페이지를 순서대로 지난다(5-1단계).
     @Test func sessionStartsOnPrinciplePageAndTransitionsBothWays() async {
         let repo = FakeHintRepository()
         let model = GameViewModel(restoredState: Self.singleEmptyCellState(), repository: repo)
@@ -241,9 +250,27 @@ struct GameViewModelHintTests {
         model.requestHint()
         await model.hintTask?.value
         #expect(model.hintSession?.page == .principle)
+        #expect(model.hintSession?.hasEvidence == true)
+        #expect(model.hintSession?.canGoBack == false)
+        #expect(model.hintSession?.canGoNext == true)
+
+        model.handleHintNext()
+        #expect(model.hintSession?.page == .evidence)
+        #expect(model.hintSession?.canGoBack == true)
 
         model.handleHintNext()
         #expect(model.hintSession?.page == .conclusion)
+        #expect(model.hintSession?.canGoNext == false)
+
+        // 마지막 페이지에서 next는 무동작이다(존재하지 않는 페이지로 넘어가지 않는다).
+        model.handleHintNext()
+        #expect(model.hintSession?.page == .conclusion)
+
+        model.handleHintBack()
+        #expect(model.hintSession?.page == .evidence)
+        model.handleHintBack()
+        #expect(model.hintSession?.page == .principle)
+        // 첫 페이지에서 back도 무동작이다.
         model.handleHintBack()
         #expect(model.hintSession?.page == .principle)
 
@@ -251,6 +278,52 @@ struct GameViewModelHintTests {
         model.dismissHint()
         model.handleHintNext()
         #expect(model.hintSession == nil)
+    }
+
+    /// 정답 공개 경로는 근거가 없으므로 2페이지로 흐른다.
+    /// 근거 페이지를 건너뛰는 것이 뷰의 분기가 아니라 전이 규칙의 결과임을 고정한다.
+    @Test func revealSessionSkipsEvidencePage() async {
+        let repo = FakeHintRepository()
+        var state = Self.state(emptyIndices: [40, 41])
+        // 오답을 하나 넣으면 논리 경로가 막히고 reveal로 강등된다.
+        state.values[41] = state.solutionBoard[41] == 9 ? 1 : state.solutionBoard[41] + 1
+        let model = GameViewModel(restoredState: state, repository: repo, errorLimitEnabled: false)
+
+        model.requestHint()
+        await model.hintTask?.value
+
+        guard case .reveal = model.hintSession?.resolution else {
+            Issue.record("정답 공개를 기대했지만 \(String(describing: model.hintSession?.resolution))")
+            return
+        }
+        #expect(model.hintSession?.hasEvidence == false)
+        #expect(model.hintSession?.page == .principle)
+
+        model.handleHintNext()
+        #expect(model.hintSession?.page == .conclusion)
+        model.handleHintBack()
+        #expect(model.hintSession?.page == .principle)
+    }
+
+    /// 세션이 대상과 근거를 역할별로 나눠 갖는다. 두 집합은 겹치지 않는다(대상 우선).
+    @Test func hintHighlightSplitsTargetAndEvidence() async {
+        let repo = FakeHintRepository()
+        let model = GameViewModel(restoredState: Self.singleEmptyCellState(), repository: repo)
+
+        model.requestHint()
+        await model.hintTask?.value
+
+        let highlight = model.state?.hintHighlight
+        #expect(highlight?.targetIndices == [40])
+        #expect(highlight?.evidenceIndices.isEmpty == false)
+        #expect(highlight?.evidenceIndices.contains(40) == false)
+        // 렌더 상태도 두 역할로 갈린다.
+        #expect(model.renderStates[40] == .hintTarget)
+        let evidenceIndex = highlight?.evidenceIndices.min()
+        #expect(evidenceIndex != nil)
+        if let evidenceIndex {
+            #expect(model.renderStates[evidenceIndex] == .hintEvidence)
+        }
     }
 
     // MARK: - 적용 3종
@@ -278,7 +351,7 @@ struct GameViewModelHintTests {
         #expect(model.state?.mistakeCount == 0)
         // 적용 후 시트는 닫히고 강조도 사라진다.
         #expect(model.hintSession == nil)
-        #expect(model.state?.hintTargetIndices.isEmpty == true)
+        #expect(model.state?.hintHighlight.isEmpty == true)
         // 연필 모드 자체는 유지된다(적용은 모드 전환이 아니다).
         #expect(model.state?.inputMode.isPencil == true)
     }
@@ -337,7 +410,7 @@ struct GameViewModelHintTests {
         #expect(model.state?.pencilMarks[50] == [4, 7])
         // undo는 힌트 소모와 강조를 되살리지 않는다.
         #expect(model.state?.hintsUsed == 1)
-        #expect(model.state?.hintTargetIndices.isEmpty == true)
+        #expect(model.state?.hintHighlight.isEmpty == true)
     }
 
     /// 지울 메모가 없는 elimination 기법은 "적용"을 비활성화하고 undo 항목도 쌓지 않는다.
@@ -355,7 +428,7 @@ struct GameViewModelHintTests {
         #expect(!model.canApplyHint)
 
         let before = model.state
-        model.handleHintApply() // 무동작.
+        model.handleHintApply()  // 무동작.
         #expect(model.state == before)
         #expect(model.hintSession != nil)
 
@@ -382,7 +455,7 @@ struct GameViewModelHintTests {
         #expect(repo.savedStates.count == savesAfterOpen + 1)
         // 마지막으로 저장된 스냅샷은 메모 제거와 강조 비움을 모두 담는다.
         #expect(repo.savedStates.last?.pencilMarks[50] == [7])
-        #expect(repo.savedStates.last?.hintTargetIndices.isEmpty == true)
+        #expect(repo.savedStates.last?.hintHighlight.isEmpty == true)
         #expect(repo.savedStates.last?.hintsUsed == 1)
     }
 
@@ -401,45 +474,48 @@ struct GameViewModelHintTests {
 
         model.requestHint()
         await model.hintTask?.value
-        #expect(model.state?.hintTargetIndices.isEmpty == false)
+        #expect(model.state?.hintHighlight.isEmpty == false)
 
         model.cancelGenerationAndSave()
 
         #expect(model.hintSession != nil)
-        #expect(model.state?.hintTargetIndices.isEmpty == false)
+        #expect(model.state?.hintHighlight.isEmpty == false)
         #expect(model.hintTask == nil)
         #expect(!model.isResolvingHint)
 
         let saved = try #require(repo.savedStates.last)
         // 소모는 되돌리지 않는다.
         #expect(saved.hintsUsed == 1)
-        // 저장물에 남은 강조는 복원 시점의 normalizedRestoredState가 비운다.
+        // 강조가 남은 GameState를 그대로 복원해도 normalizedRestoredState가 비운다.
+        // 5-1단계 이후 이 경로는 **인메모리**다 — `GameStateSnapshot`에는 강조 필드가 없으므로
+        // 디스크를 거치면 강조가 애초에 실리지 않는다(FakeHintRepository는 GameState를 그대로 보관).
         let restored = GameViewModel(restoredState: saved, repository: FakeHintRepository())
-        #expect(restored.state?.hintTargetIndices.isEmpty == true)
+        #expect(restored.state?.hintHighlight.isEmpty == true)
         #expect(restored.hintSession == nil)
         #expect(restored.state?.hintsUsed == 1)
     }
 
-    /// 저장된 스냅샷에 "세션 없는 힌트 강조"가 남아 있어도 복원 시 비워진다.
+    /// "세션 없는 힌트 강조"가 담긴 `GameState`로 복원해도 강조가 비워진다.
     ///
-    /// 이 정규화가 필요한 이유: 백그라운드 전이(`.onChange(of: scenePhase)` →
-    /// `pauseTimerAndSave()`)와 화면 이탈(`cancelGenerationAndSave()`)은 모두 힌트 시트를
-    /// 닫지 않고 저장하므로 `hintTargetIndices`가 비어 있지 않은 스냅샷이 실제로 디스크에
-    /// 남는다. 그 상태를 그대로 복원하면 닫을 수단이 없는 노란 강조가 화면에 고정된다.
-    /// 즉 "세션 없는 강조는 살아나지 않는다"를 실제로 지키는 **유일한** 코드가
-    /// `normalizedRestoredState`이므로 여기서 직접 고정한다.
+    /// 5-1단계에서 이 정규화가 지키는 대상이 바뀌었다. 저장 포맷(v3)이 강조를 더는 인코딩하지
+    /// 않으므로 **디스크 잔류물 가드로서는 죽은 코드**다. 그러나
+    /// `GameViewModel(restoredState:)`는 `GameState`를 그대로 받으므로 인메모리 공급자에 대한
+    /// **입력 계약** 가드로 살아 있고, 이 테스트가 그 계약을 직접 고정한다.
     /// `hintsUsed`는 판 단위 누적값이므로 정규화 대상이 아니다.
     @Test func restoredStateNormalizationClearsDanglingHintHighlight() {
         var restored = Self.state(emptyIndices: [40, 41])
-        restored.hintTargetIndices = [40]
-        restored.hintsUsed = 1
+        restored.hintHighlight = HintHighlight(targetIndices: [40], evidenceIndices: [41])
+        // 지급량을 모두 쓴 상태로 복원한다. `!canUseHint`가 확인하려는 것은
+        // "정규화가 소모를 되돌리지 않는다"이므로 잔여가 0이어야 의미가 있고,
+        // 지급량 상수를 하드코딩하면 정책 변경이 회귀로 오보된다.
+        restored.hintsUsed = GameState.freeHintAllowance
 
         let model = GameViewModel(restoredState: restored, repository: FakeHintRepository())
 
-        #expect(model.state?.hintTargetIndices.isEmpty == true)
+        #expect(model.state?.hintHighlight.isEmpty == true)
         #expect(model.hintSession == nil)
         // 소모는 유지된다 — 강조만 표시 상태이고 hintsUsed는 판 단위 누적값이다.
-        #expect(model.state?.hintsUsed == 1)
+        #expect(model.state?.hintsUsed == GameState.freeHintAllowance)
         #expect(!model.canUseHint)
     }
 
@@ -465,7 +541,7 @@ struct GameViewModelHintTests {
         await withMarks.hintTask?.value
 
         #expect(bare.hintSession?.resolution == withMarks.hintSession?.resolution)
-        #expect(bare.state?.hintTargetIndices == withMarks.state?.hintTargetIndices)
+        #expect(bare.state?.hintHighlight == withMarks.state?.hintHighlight)
         // 메모 유무는 '적용' 가능 여부만 가른다(결론 B).
         #expect(!bare.canApplyHint)
         #expect(withMarks.canApplyHint)
@@ -474,11 +550,15 @@ struct GameViewModelHintTests {
     // MARK: - undo 범위 (BoardEdit)
 
     /// 힌트 적용(placement)을 undo하면 보드만 돌아가고 소모한 힌트는 돌아오지 않는다.
+    /// 잔여 1개에서 시작해 소모 뒤 잔여 0·게이트 닫힘까지 함께 확인한다
+    /// (지급량 상수와 독립적으로 성립하도록 `freeHintAllowance` 기준으로 단정한다).
     @Test func undoingAppliedHintDoesNotRefundTheHint() async {
         let repo = FakeHintRepository()
         // 빈 칸을 둘 남긴다. 하나만 남기면 적용이 판을 완료시켜 canUndo가 꺼지고
         // 검증하려는 "undo가 힌트를 환불하지 않는다"를 확인할 수 없다.
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [40, 41]), repository: repo)
+        var state = Self.state(emptyIndices: [40, 41])
+        state.hintsUsed = GameState.freeHintAllowance - 1
+        let model = GameViewModel(restoredState: state, repository: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -488,7 +568,7 @@ struct GameViewModelHintTests {
         model.handleUndo()
 
         #expect(model.state?.values[40] == nil)
-        #expect(model.state?.hintsUsed == 1)
+        #expect(model.state?.hintsUsed == GameState.freeHintAllowance)
         #expect(model.hintCount == 0)
         #expect(!model.canUseHint)
     }

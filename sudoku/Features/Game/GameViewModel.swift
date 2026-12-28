@@ -28,6 +28,15 @@ final class GameViewModel {
         /// 세션 생성 시 항상 1페이지에서 시작한다. 잔여 무료 힌트가 0이면 재오픈 자체가
         /// canUseHint에서 막히므로 이전 페이지를 보존할 필요가 없다.
         var page: HintPage = .principle
+
+        /// 근거 페이지를 갖는지. 전이와 버튼 표시가 이 값으로 갈린다.
+        var hasEvidence: Bool { resolution.hasEvidence }
+
+        /// "다음"을 누를 수 있는지(= 다음 페이지가 존재하는지).
+        var canGoNext: Bool { page.next(hasEvidence: hasEvidence) != nil }
+
+        /// "이전"을 누를 수 있는지.
+        var canGoBack: Bool { page.previous(hasEvidence: hasEvidence) != nil }
     }
 
     private enum InputResult {
@@ -82,7 +91,9 @@ final class GameViewModel {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = { try PuzzleGenerator.generate(difficulty: $0) }
+        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
+            try PuzzleGenerator.generate(difficulty: $0)
+        }
     ) {
         self.requestedDifficulty = requestedDifficulty
         self.repository = repository
@@ -132,7 +143,7 @@ final class GameViewModel {
             selectedIndices: state.selectedIndices,
             relatedIndices: relatedIndices,
             sameNumberIndices: sameNumberIndices,
-            hintTargetIndices: state.hintTargetIndices,
+            hintHighlight: state.hintHighlight,
             errorIndices: state.errorIndices
         )
     }
@@ -158,7 +169,8 @@ final class GameViewModel {
                     generationTask = nil
                     return
                 }
-                state = GameState(generatedPuzzle: result, requestedDifficulty: requested, mistakeLimit: errorLimitEnabled ? 3 : nil)
+                state = GameState(
+                    generatedPuzzle: result, requestedDifficulty: requested, mistakeLimit: errorLimitEnabled ? 3 : nil)
                 loadState = .ready
                 saveProgress()
                 generationTask = nil
@@ -212,7 +224,8 @@ final class GameViewModel {
     func handleTap(index: Int) {
         guard isUsableIndex(index), canAcceptInteraction else { return }
         let preActionEdit = BoardEdit(state: state!)
-        state!.selectedIndices = GameInputGeometry.updatedSelection(current: state!.selectedIndices, action: .tap, index: index)
+        state!.selectedIndices = GameInputGeometry.updatedSelection(
+            current: state!.selectedIndices, action: .tap, index: index)
         if let fixed = state!.fixedMode.fixedNumber {
             // Intended tradeoff: when a fixed-mode pencil input is fully rejected we restore the
             // pre-action board edit, which also rolls back the selection change made just above. So a
@@ -237,7 +250,8 @@ final class GameViewModel {
         let preActionEdit = BoardEdit(state: state!)
         let action: GameInputGeometry.SelectionAction = isNewDrag ? .dragBegin : .dragMove
         isNewDrag = false
-        state!.selectedIndices = GameInputGeometry.updatedSelection(current: state!.selectedIndices, action: action, index: index)
+        state!.selectedIndices = GameInputGeometry.updatedSelection(
+            current: state!.selectedIndices, action: action, index: index)
         if let fixed = state!.fixedMode.fixedNumber {
             if input(number: fixed, at: [index], undoEdit: preActionEdit) == .rejected {
                 rollBack(to: preActionEdit)
@@ -288,7 +302,9 @@ final class GameViewModel {
 
     func handleErase() {
         guard canAcceptInteraction, var state else { return }
-        let targets = state.selectedIndices.filter { !state.isGiven[$0] && (state.values[$0] != nil || !state.pencilMarks[$0].isEmpty) }
+        let targets = state.selectedIndices.filter {
+            !state.isGiven[$0] && (state.values[$0] != nil || !state.pencilMarks[$0].isEmpty)
+        }
         guard !targets.isEmpty else { return }
         pushUndoEdit()
         for index in targets {
@@ -340,20 +356,25 @@ final class GameViewModel {
     func dismissHint() {
         guard hintSession != nil else { return }
         hintSession = nil
-        state?.hintTargetIndices = []
+        state?.hintHighlight = .empty
         saveProgress()
     }
 
-    /// 1페이지(원리) → 2페이지(정답)
+    /// 다음 페이지로. 전이 **규칙**은 `HintPage`가 소유하고 여기서는 상태만 옮긴다.
+    /// 마지막 페이지에서는 아무 일도 하지 않는다.
     func handleHintNext() {
-        guard hintSession != nil else { return }
-        hintSession?.page = .conclusion
+        guard let session = hintSession,
+            let next = session.page.next(hasEvidence: session.hasEvidence)
+        else { return }
+        hintSession?.page = next
     }
 
-    /// 2페이지 → 1페이지
+    /// 이전 페이지로. 첫 페이지에서는 아무 일도 하지 않는다.
     func handleHintBack() {
-        guard hintSession != nil else { return }
-        hintSession?.page = .principle
+        guard let session = hintSession,
+            let previous = session.page.previous(hasEvidence: session.hasEvidence)
+        else { return }
+        hintSession?.page = previous
     }
 
     /// "적용" 버튼을 누를 수 있는지.
@@ -425,9 +446,10 @@ final class GameViewModel {
         }
 
         state.hintsUsed += 1
-        state.hintTargetIndices = resolution.highlightIndices
+        state.hintHighlight = resolution.hintHighlight
         // 선택만 비운다. highlightedNumber는 유지한다 —
-        // CellRenderState 우선순위에서 hintTarget(3) > sameNumber(2)이므로 강조가 덮이지 않고,
+        // CellRenderState 우선순위에서 hintTarget(4) > hintEvidence(3) > sameNumber(2)이므로
+        // 대상도 근거도 강조가 덮이지 않고,
         // 힌트를 닫은 뒤 플레이어의 숫자 강조 문맥이 그대로 남는다.
         // 오답 셀이 힌트 대상이면 error(5)가 계속 우선한다(3단계에서 확정한 우선순위).
         state.selectedIndices = []
@@ -495,10 +517,11 @@ final class GameViewModel {
 
     private var relatedIndices: Set<Int> {
         guard let state else { return [] }
-        return Set(state.selectedIndices.flatMap { index in
-            let (row, column) = (index / 9, index % 9)
-            return Board.peers(row: row, column: column)
-        })
+        return Set(
+            state.selectedIndices.flatMap { index in
+                let (row, column) = (index / 9, index % 9)
+                return Board.peers(row: row, column: column)
+            })
     }
 
     private var sameNumberIndices: Set<Int> {
@@ -546,12 +569,13 @@ final class GameViewModel {
             // Intended behavior: two peer empty cells selected in one drag can both receive the
             // same candidate, because neither has a placed value to block the other. This follows
             // the "only placed values block" policy and is not a bug.
-            let blocked = Set(editable.filter { index in
-                !state.pencilMarks[index].contains(number)
-                    && Board.peers(row: index / 9, column: index % 9).contains {
-                        state.values[$0] == number
-                    }
-            })
+            let blocked = Set(
+                editable.filter { index in
+                    !state.pencilMarks[index].contains(number)
+                        && Board.peers(row: index / 9, column: index % 9).contains {
+                            state.values[$0] == number
+                        }
+                })
             if !blocked.isEmpty {
                 rejectedPencilInput = RejectedPencilInput(
                     indices: blocked,
@@ -610,10 +634,11 @@ final class GameViewModel {
 
     private func recalculatedErrors(for state: GameState) -> Set<Int> {
         guard errorMode == .immediate else { return [] }
-        return Set((0..<81).filter {
-            guard let value = state.values[$0] else { return false }
-            return !state.isGiven[$0] && value != state.solutionBoard[$0]
-        })
+        return Set(
+            (0..<81).filter {
+                guard let value = state.values[$0] else { return false }
+                return !state.isGiven[$0] && value != state.solutionBoard[$0]
+            })
     }
 
     private func isCompleted(_ state: GameState) -> Bool {
@@ -712,18 +737,24 @@ final class GameViewModel {
     ) -> GameState {
         var normalized = restoredState
         // 힌트 강조는 열려 있는 시트 세션에 딸린 표시 상태다. 세션 없이 복원되면
-        // 닫을 수 없는 노란 강조가 남으므로 비운다(hintsUsed는 유지 → 소모는 되돌아가지 않는다).
-        normalized.hintTargetIndices = []
+        // 닫을 수 없는 강조가 남으므로 비운다(hintsUsed는 유지 → 소모는 되돌아가지 않는다).
+        //
+        // 5-1단계에서 저장 포맷(v3)이 이 필드를 더는 인코딩하지 않으므로 **저장 경로 가드로서는
+        // 죽은 코드다.** 그래도 남기는 이유: 이 이니셜라이저는 `GameState`를 그대로 받으므로
+        // 인메모리 공급자(테스트, 미래의 다른 복원 경로)에 대한 **입력 계약** 가드로 살아 있다.
+        // 즉 지키는 대상이 "디스크 잔류물"에서 "인메모리 입력"으로 바뀌었다.
+        normalized.hintHighlight = .empty
         normalized.mistakeLimit = errorLimitEnabled ? (restoredState.mistakeLimit ?? 3) : nil
         if errorLimitEnabled, let limit = normalized.mistakeLimit, normalized.mistakeCount >= limit {
             normalized.mistakeCount = limit
             normalized.isFailed = true
         }
         if errorMode == .immediate {
-            normalized.errorIndices = Set((0..<81).filter {
-                guard let value = normalized.values[$0] else { return false }
-                return !normalized.isGiven[$0] && value != normalized.solutionBoard[$0]
-            })
+            normalized.errorIndices = Set(
+                (0..<81).filter {
+                    guard let value = normalized.values[$0] else { return false }
+                    return !normalized.isGiven[$0] && value != normalized.solutionBoard[$0]
+                })
         } else {
             normalized.errorIndices = []
         }
