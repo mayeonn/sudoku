@@ -3,6 +3,13 @@
 
 import Foundation
 
+/// 강조 숫자와 그 숫자를 연필 메모로 포함한 칸은 같은 계산에서 함께 바뀐다.
+/// optional 하나로 표현해 숫자 없이 칸만 남는 불가능한 표시 상태를 만들 수 없게 한다.
+struct PencilMarkHighlight: Equatable {
+    let number: Int
+    let cellIndices: Set<Int>
+}
+
 /// 게임 보드와 입력 컨트롤이 함께 소비하는 불변 projection.
 /// 도메인 `GameState`의 저장 구조와 View의 관찰 구조를 분리해, 새 필드가 추가돼도 호출자가
 /// revision 신호를 수동으로 고르는 대신 이 projection의 값 변화가 갱신 범위를 결정한다.
@@ -16,6 +23,7 @@ struct GameBoardViewState: Equatable {
     let hintCount: Int
     let remainingCounts: [Int: Int]
     let completedNumbers: Set<Int>
+    let pencilMarkHighlight: PencilMarkHighlight?
     let renderStates: [CellRenderState]
     let canUseHint: Bool
 
@@ -29,6 +37,7 @@ struct GameBoardViewState: Equatable {
         hintCount: 0,
         remainingCounts: Dictionary(uniqueKeysWithValues: (1...9).map { ($0, 9) }),
         completedNumbers: [],
+        pencilMarkHighlight: nil,
         renderStates: Array(repeating: .normal, count: 81),
         canUseHint: false
     )
@@ -63,7 +72,6 @@ struct GameBoardViewState: Equatable {
                 state.values[$0] == number
             }
         })
-
         let relatedIndices = Set(
             state.selectedIndices.flatMap { index in
                 Board.peers(row: index / 9, column: index % 9)
@@ -72,8 +80,15 @@ struct GameBoardViewState: Equatable {
         let sameNumberIndices: Set<Int>
         if let number = state.highlightedNumber {
             sameNumberIndices = Set((0..<81).filter { state.values[$0] == number })
+            pencilMarkHighlight = PencilMarkHighlight(
+                number: number,
+                cellIndices: Set((0..<81).filter {
+                    state.values[$0] == nil && state.pencilMarks[$0].contains(number)
+                })
+            )
         } else {
             sameNumberIndices = []
+            pencilMarkHighlight = nil
         }
         renderStates = CellRenderState.resolveBoard(
             selectedIndices: state.selectedIndices,
@@ -95,6 +110,7 @@ struct GameBoardViewState: Equatable {
         hintCount: Int,
         remainingCounts: [Int: Int],
         completedNumbers: Set<Int>,
+        pencilMarkHighlight: PencilMarkHighlight?,
         renderStates: [CellRenderState],
         canUseHint: Bool
     ) {
@@ -107,6 +123,7 @@ struct GameBoardViewState: Equatable {
         self.hintCount = hintCount
         self.remainingCounts = remainingCounts
         self.completedNumbers = completedNumbers
+        self.pencilMarkHighlight = pencilMarkHighlight
         self.renderStates = renderStates
         self.canUseHint = canUseHint
     }

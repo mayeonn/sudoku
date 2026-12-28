@@ -59,7 +59,7 @@ struct GameHeaderView: View {
 
 // MARK: - Preview
 
-#Preview {
+#Preview("게임 헤더") {
     VStack(spacing: 24) {
         // 실수 제한이 있는 Header.
         GameHeaderView(

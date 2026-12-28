@@ -102,6 +102,22 @@ struct GameViewModelTests {
         #expect(model.state?.errorIndices.isEmpty == true)
     }
 
+    @Test func highlightedNumberSeparatesPlacedValuesFromMatchingPencilMarks() {
+        let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: [2, 3])
+        state.highlightedNumber = 2
+        state.pencilMarks[2] = [2, 5]
+        let model = GameViewModel(
+            restoredState: state,
+            progressRepository: repo,
+            recordRepository: repo
+        )
+
+        #expect(model.pencilMarkHighlight == PencilMarkHighlight(number: 2, cellIndices: [2]))
+        #expect(model.renderStates[2] == .normal)
+        #expect(model.renderStates.contains(.sameNumber))
+    }
+
     @Test(arguments: [4, 36, 10])
     func pencilRejectsIndependentRowColumnAndBoxPeers(peer: Int) {
         let repo = FakeGameProgressRepository()

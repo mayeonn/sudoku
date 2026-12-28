@@ -219,14 +219,6 @@ nonisolated enum Difficulty: Int, Sendable, Equatable, CaseIterable, Comparable,
         lhs.rawValue < rhs.rawValue
     }
 
-    var displayName: String {
-        switch self {
-        case .easy: return "Easy"
-        case .normal: return "Normal"
-        case .hard: return "Hard"
-        }
-    }
-
     var id: Self { self }
 }
 

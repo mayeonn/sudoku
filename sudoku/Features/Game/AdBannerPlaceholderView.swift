@@ -31,6 +31,6 @@ struct AdBannerPlaceholderView: View {
 
 // MARK: - Preview
 
-#Preview {
+#Preview("광고 영역") {
     AdBannerPlaceholderView()
 }

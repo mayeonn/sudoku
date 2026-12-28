@@ -21,6 +21,10 @@ struct HomeView: View {
                 Spacer()
 
                 VStack(spacing: 4) {
+                    Image(systemName: "trophy.fill")
+                        .font(.title2)
+                        .foregroundStyle(AppPalette.accent)
+                        .padding(.bottom, 4)
                     Text("전체 최고 점수")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -28,6 +32,9 @@ struct HomeView: View {
                         .font(.title2.bold())
                         .accessibilityIdentifier("home_highest_score")
                 }
+                .frame(maxWidth: .infinity)
+                .appCard()
+                .padding(.horizontal, 40)
 
                 if !viewModel.isLoadingProgress, let restorableProgress = viewModel.restorableProgress {
                     NavigationLink {
@@ -35,13 +42,32 @@ struct HomeView: View {
                             requestedDifficulty: restorableProgress.requestedDifficulty,
                             restoredState: restorableProgress)
                     } label: {
-                        Text("계속하기")
-                            .font(.title3.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
+                        VStack(spacing: 5) {
+                            Text("계속하기")
+                                .font(AppTypography.primaryAction)
+
+                            HStack(spacing: 16) {
+                                Label(
+                                    restorableProgress.requestedDifficulty.presentation.title,
+                                    systemImage: restorableProgress.requestedDifficulty.presentation.symbolName
+                                )
+                                Label(
+                                    ElapsedTimeFormatter.string(seconds: restorableProgress.elapsedSeconds),
+                                    systemImage: "clock.fill"
+                                )
+                            }
+                            .font(AppTypography.metadata)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
                     .padding(.horizontal, 40)
+                    .accessibilityLabel(
+                        "계속하기, \(restorableProgress.requestedDifficulty.presentation.title), 진행 시간 \(ElapsedTimeFormatter.string(seconds: restorableProgress.elapsedSeconds))"
+                    )
+                    .accessibilityIdentifier("continue_game")
                 }
 
                 if let message = viewModel.progressLoadErrorMessage {
@@ -71,17 +97,19 @@ struct HomeView: View {
 
                 Button(action: viewModel.presentDifficultySheet) {
                     Text("새 게임")
-                        .font(.title3.weight(.semibold))
+                        .font(AppTypography.primaryAction)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: AppStyle.controlCornerRadius))
                 .padding(.horizontal, 40)
                 .disabled((!isUITesting && bankCoordinator == nil) || viewModel.isPreparingNewGame)
                 .accessibilityIdentifier("start_game")
 
                 Spacer()
             }
+            .background(AppPalette.background.ignoresSafeArea())
             .navigationTitle("Sudoku")
             .task(id: persistenceMembership) {
                 start()
@@ -101,6 +129,7 @@ struct HomeView: View {
                 difficultySheet
                     .presentationDetents([.height(330)])
                     .presentationDragIndicator(.visible)
+                    .presentationBackground(AppPalette.background)
             }
             .navigationDestination(isPresented: preparedGameBinding) {
                 if let state = viewModel.preparedGameState {
@@ -129,16 +158,43 @@ struct HomeView: View {
     }
 
     private var difficultySheet: some View {
-        VStack(spacing: 18) {
-            Text("난이도 선택")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("난이도 선택")
+                    .font(.title3.weight(.bold))
+                Text("새 게임에서 사용할 난이도를 골라주세요.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 4)
 
             ForEach(Difficulty.allCases, id: \.self) { difficulty in
-                Button(difficulty.displayName) {
+                Button {
                     startNewGame(difficulty: difficulty)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: difficulty.presentation.symbolName)
+                            .frame(width: 22)
+                        Text(difficulty.presentation.title)
+                            .font(.body.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(
+                        AppPalette.cardSurface,
+                        in: RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+                            .stroke(AppPalette.divider, lineWidth: 0.75)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
                 .disabled(viewModel.isPreparingNewGame)
                 .accessibilityIdentifier("start_game_\(difficulty.rawValue)")
             }
@@ -152,7 +208,8 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
             }
         }
-        .padding(24)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 24)
     }
 
     private var persistenceMembership: HomePersistenceMembership {
@@ -275,7 +332,7 @@ struct HomeView: View {
     }
 }
 
-#Preview {
+#Preview("홈") {
     HomeView()
         .environment(AppSession())
         .environment(AppSettings())

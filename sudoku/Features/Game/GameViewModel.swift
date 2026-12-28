@@ -193,6 +193,8 @@ final class GameViewModel {
     /// 정답 칸 하나를 지우면 이 집합에서 자동으로 빠지므로 별도 상태가 필요하지 않다.
     var completedNumbers: Set<Int> { boardViewState.completedNumbers }
 
+    var pencilMarkHighlight: PencilMarkHighlight? { boardViewState.pencilMarkHighlight }
+
     var renderStates: [CellRenderState] { boardViewState.renderStates }
 
     func startIfNeeded() {
@@ -939,7 +941,7 @@ final class GameViewModel {
             header = GameHeaderViewState(
                 mistakeCount: state.mistakeCount,
                 mistakeLimit: state.mistakeLimit,
-                elapsedTimeText: Self.formatElapsedTime(state.elapsedSeconds),
+                elapsedTimeText: ElapsedTimeFormatter.string(seconds: state.elapsedSeconds),
                 score: ScoreCalculator.score(for: state)
             )
         } else {
@@ -956,12 +958,6 @@ final class GameViewModel {
 
     private func isUsableNumber(_ number: Int) -> Bool {
         (1...9).contains(number)
-    }
-
-    private static func formatElapsedTime(_ seconds: Int) -> String {
-        let minutes = seconds / 60
-        let seconds = seconds % 60
-        return String(format: "%02d:%02d", minutes, seconds)
     }
 
     private static func normalizedRestoredState(_ restoredState: GameState) -> GameState {

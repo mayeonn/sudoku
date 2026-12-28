@@ -168,7 +168,10 @@ private struct NumberPadButton: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(
+            isPinned || isPressing ? AppPalette.selection : AppPalette.controlSurface,
+            in: RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+        )
         // 고정 숫자 강조 테두리.
         //
         // `isPressing`을 함께 보는 이유: 고정 강조가 `isPinned`만 따르면 Long Press가 **성립한
@@ -176,15 +179,15 @@ private struct NumberPadButton: View {
         // 누름 시작부터 같은 테두리를 켜면 성립 시 `isPinned`가 이어받아 표시가 끊기지 않는다.
         // 짧은 탭에서는 테두리가 잠깐 보이고 사라진다 — 일반적인 누름 피드백이다.
         .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.accentColor, lineWidth: isPinned || isPressing ? 2.5 : 0)
+            RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+                .strokeBorder(AppPalette.accent, lineWidth: isPinned || isPressing ? 2.5 : 0)
         }
     }
 }
 
 // MARK: - Preview
 
-#Preview {
+#Preview("숫자 패드") {
     VStack(spacing: 24) {
         // 고정 숫자 없음. 2와 5는 완성.
         NumberPadView(
