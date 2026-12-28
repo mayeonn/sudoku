@@ -55,7 +55,7 @@ struct RecordsStatisticsSection: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(AppPalette.accent)
                 .frame(width: 48, height: 48)
-                .background(AppPalette.related, in: Circle())
+                .background(AppPalette.relatedFill, in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("완료한 게임")
@@ -73,7 +73,7 @@ struct RecordsStatisticsSection: View {
                 .foregroundStyle(AppPalette.accent)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(AppPalette.related, in: Capsule())
+                .background(AppPalette.relatedFill, in: Capsule())
         }
         .appCard()
     }
@@ -84,7 +84,7 @@ struct RecordsStatisticsSection: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppPalette.accent)
                 .frame(width: 30, height: 30)
-                .background(AppPalette.related, in: Circle())
+                .background(AppPalette.relatedFill, in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(value)

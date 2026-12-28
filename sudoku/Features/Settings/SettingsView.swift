@@ -171,7 +171,7 @@ private struct SettingsRowLabel: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppPalette.accent)
                 .frame(width: 30, height: 30)
-                .background(AppPalette.related, in: Circle())
+                .background(AppPalette.relatedFill, in: Circle())
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {

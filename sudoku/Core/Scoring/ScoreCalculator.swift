@@ -1,87 +1,105 @@
 // ScoreCalculator.swift
 // sudoku
 //
-// 완료한 판의 점수를 계산하는 순수 함수.
+// 칸 단위 즉시 가산 점수(6-5, v3)의 순수 함수 모음.
 //
 // 배치 근거: 점수는 솔버·생성기와 무관한 **게임 규칙**이라 `Core/Engine`에 두지 않는다.
-// `Difficulty` 하나만 의존하고 부수효과가 없으므로 단독으로 테스트된다.
-// 6-2단계의 기록 집계도 같은 성질(순수 계산)이라 이 폴더가 그 자리가 된다.
+// `Difficulty`·`SolveTechnique`만 의존하고 부수효과가 없으므로 단독으로 테스트된다.
 //
-// 공식과 각 항의 근거는 `REQUIREMENTS.md` 06절에 기록했다. 여기에는 **왜 가드가 필요한지**를
-// 남긴다 — 가드를 지우면 조용히 틀린 점수가 나오거나 앱이 죽는다.
+// 설계·근거는 `.ai/requirements/6-5-cell-score.md`와 `REQUIREMENTS.md` 06절에 있다.
+//
+// ## v3 모델 (칸 소유 봉인 점수)
+//
+// v1(로그 감쇠 전판 1회)·v2(로그시간 로지스틱 전판 1회)는 둘 다 **순서 무관**이고 점수가
+// "판 전체의 함수"였다. v3는 사용자 확정 방향에 따라 **칸 단위 즉시 가산**으로 바꾼다:
+// 정답 칸을 확정하는 순간의 경과초로 칸점수를 **봉인**하고(이 함수가 그 값을 계산),
+// 판 점수는 봉인된 칸점수들의 합에서 오답 감산을 뺀 값이다. 봉인값은 `GameState.cellScores`가
+// 소유하므로(이 enum은 계산만 함) undo/erase가 보드와 함께 되돌리면 점수가 저절로 정합을
+// 맞춘다 — 파밍이 상태 모델에서 표현 불가능하다.
+//
+// 순서/경로 의존이다(그 칸을 언제 채웠나가 점수를 가른다). v1에 랭킹이 없고 기록은 난이도별
+// 분리 조회라 이 성질이 허용된다(설계 문서 5·11절).
 
 import Foundation
 
 nonisolated enum ScoreCalculator {
 
-    /// 난이도별 기본 점수. 소요시간이 기준시간 이하일 때 받는 최대값이다.
-    static func baseScore(for difficulty: Difficulty) -> Int {
+    // MARK: - 난이도별 상수
+
+    /// 칸점수의 t=0 절편이자 상한(`C0`). 난이도 변별의 **유일한 축**이다.
+    /// 별도 difficultyMul을 두지 않는다 — 난이도 분기는 이 상수 하나에만 전파한다.
+    static func baseCeiling(for difficulty: Difficulty) -> Int {
         switch difficulty {
-        case .easy: return 1000
-        case .normal: return 2000
-        case .hard: return 3000
+        case .easy: return 1124
+        case .normal: return 1180
+        case .hard: return 1240
         }
     }
 
-    /// 난이도별 기준시간(초).
-    ///
-    /// **의미는 "최속 하한"이다** — 목표 시간이 아니라 사실상 도달하기 어려운 빠른 시간이며,
-    /// 이 시간 이하는 모두 기본 점수(만점)로 뭉친다. 목표 시간으로 해석하면 그보다 빠른
-    /// 플레이가 흔해져 만점 구간이 넓어지고 상위권 변별력이 사라진다.
-    static func referenceSeconds(for difficulty: Difficulty) -> Int {
-        switch difficulty {
-        case .easy: return 60
-        case .normal: return 120
-        case .hard: return 240
-        }
+    /// 오답 1회당 고정 감산. 난이도 base에 비례(`round(C0 × 0.08)`)해 난이도 간 체감을 맞춘다.
+    /// 감산을 `GameState.mistakeCount`(undo로 되돌아가지 않는 누적값)에 묶으므로
+    /// "틀리고 undo로 패널티 회피"가 구조적으로 불가능하다.
+    static func mistakePenalty(for difficulty: Difficulty) -> Int {
+        Int((Double(baseCeiling(for: difficulty)) * mistakePenaltyRatio).rounded())
     }
 
-    /// 오답 하나당 곱해지는 감점 계수.
-    ///
-    /// 지수형인 이유: 선형(`1 - 0.1 × 오답수`)은 11회에서 음수가 되므로 오답 개수 한도나
-    /// 배율 하한 같은 보정이 필요하고, 그 보정을 관대하게 잡으면 **오답 제한을 끈 판에서
-    /// 찍어서 빠르게 푸는 쪽이 정직한 플레이를 이긴다.** 지수형은 항상 양수라 보정이
-    /// 원리적으로 필요 없다. 오답 제한 ON(최대 3회) 구간에서는 선형과 거의 같아
-    /// (0.729 vs 0.700) 기본 설정 플레이어의 체감은 바뀌지 않는다.
-    static let mistakePenaltyBase = 0.9
+    // MARK: - 공유 상수
 
-    /// 완료한 판의 점수.
+    /// 초당 선형 감쇠(영상 레퍼런스 그대로). par 상수처럼 실측으로 재보정 가능.
+    static let decayPerSecond = 4
+    /// 시간 하한. 아무리 느려도 칸당 최소 이 점수(영상 레퍼런스 그대로).
+    static let timeFloor = 640
+    /// 오답 감산 비율(C0 대비).
+    static let mistakePenaltyRatio = 0.08
+
+    // MARK: - 칸점수 봉인
+
+    /// 정답 칸을 확정하는 순간 봉인하는 칸점수.
+    ///
+    /// `clamp(C0 − k·t, floor, C0)`. 음수 소요시간은 t=0으로 클램프된다.
+    /// 결과는 항상 `[floor, C0]` 사이이며 양수다.
+    ///
+    /// **"기법 난이도 보너스"는 두지 않는다.** 6-5b에서 칸별 기법 사전계산을 시도했으나, 어려운
+    /// 기법(X-Wing·Swordfish)은 **후보를 지우는 보드 전이 사건**이지 특정 칸의 속성이 아니다 —
+    /// 칸을 실제로 채우는 건 거의 항상 single이라 "칸의 난이도"가 존재하지 않는 상태로 드러났다
+    /// (뱅크 측정: Hard도 칸별 기법이 전부 single). 어려운 칸을 빨리 꿰뚫으면 그 순간 높은
+    /// 경과초로 높게 봉인되고 끙끙대면 낮게 봉인되므로, "통찰 보상"은 **시간 축이 이미** 표현한다.
+    /// 존재하지 않는 칸 난이도에 배수를 붙이는 대신 그 개념 자체를 버린다(설계 문서 6-5 참조).
     ///
     /// - Parameters:
-    ///   - difficulty: 실제 난이도(`GameState.difficulty`). 요청 난이도가 아니다 —
-    ///     `GameRecord`도 실제 난이도를 기록하므로 둘을 일치시킨다.
-    ///   - elapsedSeconds: 소요 시간.
-    ///   - mistakeCount: 오답 횟수.
-    ///
-    /// 가드 셋이 각각 막는 것:
-    /// 1. `max(elapsedSeconds, 1)` — 0이면 `log2(0)`이 `-infinity`가 된다.
-    /// 2. `max(mistakeCount, 0)` — 음수면 감점이 **가점**으로 뒤집힌다.
-    /// 3. `max(divisor, 1)` — 이 하한이 없으면 `소요시간 < 기준시간 / 2` 구간에서 공식이
-    ///    깨진다. 기준시간의 절반에서 분모가 정확히 0이 되어 0으로 나누고(Double은
-    ///    `infinity`를 만들고 `Int` 변환에서 **트랩**한다), 그보다 빠르면 분모가 음수가 되어
-    ///    **가장 빨리 푼 사람이 최저점**을 받는다. 기준시간 부근에서는 분모가 0에 가까워
-    ///    점수가 수만 점으로 폭발한다. 하한이 이 셋을 한 번에 닫고, 결과적으로 점수 상한을
-    ///    기본 점수로 둔다.
-    ///
-    /// 힌트 사용은 **입력이 아니다.** 점수에 반영하지 않고 기록만 한다
-    /// (`REQUIREMENTS.md` 06절). 9단계에서 광고 보상 힌트가 들어오면 "힌트 1개"의 의미가
-    /// 달라지므로 지금 감점 정책을 정하면 그때 다시 흔들린다.
-    static func score(difficulty: Difficulty, elapsedSeconds: Int, mistakeCount: Int) -> Int {
-        let base = Double(baseScore(for: difficulty))
-        let reference = Double(referenceSeconds(for: difficulty))
-        let seconds = Double(max(elapsedSeconds, 1))
-        let divisor = max(1 + log2(seconds / reference), 1)
-        let penalty = pow(mistakePenaltyBase, Double(max(mistakeCount, 0)))
-        return Int((base / divisor * penalty).rounded())
+    ///   - elapsedSeconds: 그 칸을 확정한 순간의 경과초.
+    ///   - difficulty: 실제 난이도(`GameState.difficulty`).
+    static func cellScore(
+        elapsedSeconds: Int,
+        difficulty: Difficulty
+    ) -> Int {
+        let ceiling = baseCeiling(for: difficulty)
+        let decayed = ceiling - decayPerSecond * max(elapsedSeconds, 0)
+        let timed = min(max(decayed, timeFloor), ceiling)
+        return timed
     }
 
-    /// 완료한 판의 점수. `GameState`에서 입력을 뽑는 편의 오버로드.
-    /// 호출부가 어느 필드를 넘길지 고르지 않게 해 실제/요청 난이도 혼동을 막는다.
+    // MARK: - 판 점수 (파생)
+
+    /// 봉인된 칸점수들의 합에서 오답 감산을 뺀 판 점수.
+    /// 음수 방지 하한(`max(0, ...)`)은 "점수는 음수가 아니다"라는 도메인 불변식이다.
+    ///
+    /// - Parameters:
+    ///   - cellScores: `GameState.cellScores`. nil이 아닌 칸만 합산된다.
+    ///   - mistakeCount: 누적 오답 수.
+    ///   - difficulty: 실제 난이도(오답 감산 크기를 결정).
+    static func score(cellScores: [Int?], mistakeCount: Int, difficulty: Difficulty) -> Int {
+        let gained = cellScores.compactMap { $0 }.reduce(0, +)
+        let penalty = max(mistakeCount, 0) * mistakePenalty(for: difficulty)
+        return max(0, gained - penalty)
+    }
+
+    /// 판 점수. `GameState`에서 입력을 뽑는 편의 오버로드.
     static func score(for state: GameState) -> Int {
         score(
-            difficulty: state.difficulty,
-            elapsedSeconds: state.elapsedSeconds,
-            mistakeCount: state.mistakeCount
+            cellScores: state.cellScores,
+            mistakeCount: state.mistakeCount,
+            difficulty: state.difficulty
         )
     }
 }

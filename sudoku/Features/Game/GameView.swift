@@ -77,6 +77,12 @@ struct GameView: View {
                     // 두 레이아웃 모두 가변 Spacer를 포함하므로 외곽 정렬은 배치에 영향을 주지 않는다.
                     // 힌트 세션에 따라 정렬을 바꾸지 않아 시트 표시 중 보드가 움직이지 않는다.
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // 득점("+N")·오답 감산("−N") 플로팅 피드백. 메모리 전용 이벤트가 트리거라
+                    // undo/복원에서 재생되지 않는다.
+                    .overlay(alignment: .top) {
+                        ScoreDeltaOverlay(event: viewModel.gameplayFeedback)
+                            .padding(.top, 44)
+                    }
                 }
             }
         }
@@ -89,6 +95,8 @@ struct GameView: View {
                 return .warning
             case .mistakeLimitReached:
                 return .error
+            case .scoreGain:
+                return .success
             }
         }
         // 힌트 시트는 시스템 .sheet로 띄운다. 커스텀 오버레이는 관측된 실패가 없는 한 만들지 않는다.

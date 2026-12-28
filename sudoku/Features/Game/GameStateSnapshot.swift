@@ -7,7 +7,7 @@
 import Foundation
 
 nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
-    static let currentVersion = 5
+    static let currentVersion = 6
 
     var version: Int
     var attemptID: String
@@ -19,6 +19,9 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
     var solutionBoard: [Int]
     var values: [Int?]
     var isGiven: [Bool]
+    /// 각 칸의 봉인 점수(6-5, v6). timestamp가 아니라 **봉인 결과값**을 저장한다 — 경과초를
+    /// 저장하면 "저장된 경과초 vs 실제 elapsed" 두 진실이 생겨 재확인 가드가 필요해진다.
+    var cellScores: [Int?]
     var pencilMarks: [[Int]]
     var selectedIndices: [Int]
     var highlightedNumber: Int?
@@ -47,6 +50,7 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
         solutionBoard = state.solutionBoard
         values = state.values
         isGiven = state.isGiven
+        cellScores = state.cellScores
         pencilMarks = state.pencilMarks.map { $0.sorted() }
         selectedIndices = state.selectedIndices.sorted()
         highlightedNumber = state.highlightedNumber
@@ -79,6 +83,7 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
             solutionBoard.count == 81,
             values.count == 81,
             isGiven.count == 81,
+            cellScores.count == 81,
             pencilMarks.count == 81,
             puzzleBoard.allSatisfy(Self.isValidOptionalNumber),
             solutionBoard.allSatisfy(Self.isValidNumber),
@@ -92,6 +97,16 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
                 return values[index] == given && solutionBoard[index] == given
             }),
             !isCompleted || (0..<81).allSatisfy({ values[$0] == solutionBoard[$0] }),
+            // cellScores 불변식: 점수가 있는 칸 ⟺ 플레이어가 정답 확정한 칸. 양수여야 한다.
+            // 어긋난 저장본("점수 가진 빈 칸"·"점수 없는 정답 칸")은 복원 게이트에서 버려진다.
+            (0..<81).allSatisfy({ index in
+                let isPlayerCorrect = !isGiven[index] && values[index] == solutionBoard[index]
+                if isPlayerCorrect {
+                    return (cellScores[index] ?? -1) > 0
+                } else {
+                    return cellScores[index] == nil
+                }
+            }),
             errorIndices.allSatisfy({ index in
                 guard let value = values[index] else { return false }
                 return !isGiven[index] && value != solutionBoard[index]
@@ -122,6 +137,7 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
             highlightedNumber: highlightedNumber,
             fixedMode: fixedNumber.map { .active(number: $0) } ?? .inactive,
             inputMode: inputModeRaw == "pencil" ? .pencil : .normal,
+            cellScores: cellScores,
             errorIndices: Set(errorIndices),
             mistakeCount: mistakeCount,
             mistakeLimit: mistakeLimit,

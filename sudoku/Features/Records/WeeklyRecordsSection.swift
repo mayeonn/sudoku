@@ -33,7 +33,7 @@ struct WeeklyRecordsSection: View {
                 .font(.title2)
                 .foregroundStyle(AppPalette.accent)
                 .frame(width: 52, height: 52)
-                .background(AppPalette.related, in: Circle())
+                .background(AppPalette.relatedFill, in: Circle())
 
             VStack(spacing: 4) {
                 Text("이번 주 기록이 아직 없어요")
