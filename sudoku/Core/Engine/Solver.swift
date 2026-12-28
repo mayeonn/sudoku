@@ -135,7 +135,7 @@ nonisolated enum SolutionCount: Sendable, Equatable {
 /// 퍼즐 난이도 등급.
 /// 기법 경계: Easy=singles only, Normal=pairs·pointing·box-line, Hard=X-Wing·Swordfish.
 /// Comparable: easy < normal < hard. 생성기의 목표 초과 판정(> difficulty)에 사용한다.
-nonisolated enum Difficulty: Int, Sendable, Equatable, CaseIterable, Comparable {
+nonisolated enum Difficulty: Int, Sendable, Equatable, CaseIterable, Comparable, Identifiable {
     case easy = 0
     case normal = 1
     case hard = 2
@@ -143,6 +143,16 @@ nonisolated enum Difficulty: Int, Sendable, Equatable, CaseIterable, Comparable 
     nonisolated static func < (lhs: Difficulty, rhs: Difficulty) -> Bool {
         lhs.rawValue < rhs.rawValue
     }
+
+    var displayName: String {
+        switch self {
+        case .easy: return "Easy"
+        case .normal: return "Normal"
+        case .hard: return "Hard"
+        }
+    }
+
+    var id: Self { self }
 }
 
 // MARK: - DifficultyAnalysisOutcome

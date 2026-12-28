@@ -19,6 +19,6 @@ struct sudokuApp: App {
                 .environment(appSession)
                 .environment(appSettings)
         }
-        .modelContainer(for: [])
+        .modelContainer(for: [PuzzleProgress.self, GameRecord.self])
     }
 }
