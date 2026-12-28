@@ -583,13 +583,6 @@ enum HintTechniqueCopy {
         }
     }
 
-    static func closeAction(language: AppSettings.Language) -> String {
-        switch language {
-        case .korean: return "닫기"
-        case .english: return "Close"
-        }
-    }
-
     // MARK: - 좌표 표기
 
     /// flat index를 사람이 읽는 좌표로 바꾼다(1-based).

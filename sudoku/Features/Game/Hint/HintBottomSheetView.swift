@@ -135,7 +135,9 @@ struct HintBottomSheetView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(HintTechniqueCopy.closeAction(language: language))
+            // accessibilityLabel을 붙이지 않는다. 접근성/VoiceOver는 3단계에서 "범위에서 제외"로
+            // 확정된 항목이다(`IMPLEMENTATION_PLAN.md` 3단계). 5단계에서 이 한 줄이 그 결정과
+            // 어긋난 채 들어와 있었다. 아래 식별자는 UI 테스트용이며 접근성 기능이 아니다.
             .accessibilityIdentifier("hint_dismiss")
         }
     }

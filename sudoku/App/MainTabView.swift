@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct MainTabView: View {
@@ -5,8 +6,9 @@ struct MainTabView: View {
         TabView {
             HomeView()
                 .tabItem { Label("홈", systemImage: "house") }
-            RankingView()
-                .tabItem { Label("랭킹", systemImage: "trophy") }
+            RecordsView()
+                .tabItem { Label("내 기록", systemImage: "chart.bar") }
+                .accessibilityIdentifier("records_tab")
             SettingsView()
                 .tabItem { Label("설정", systemImage: "gearshape") }
         }
@@ -17,4 +19,5 @@ struct MainTabView: View {
     MainTabView()
         .environment(AppSession())
         .environment(AppSettings())
+        .modelContainer(for: [PuzzleProgress.self, GameRecord.self], inMemory: true)
 }

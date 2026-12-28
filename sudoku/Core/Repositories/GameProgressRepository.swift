@@ -6,43 +6,47 @@ import SwiftData
 
 @MainActor
 protocol GameProgressRepository {
-    func latestProgress() throws -> GameState?
+    func loadProgresses() throws -> RestoredGameProgresses
     func saveProgress(_ state: GameState) throws
     func deleteProgress(puzzleID: String) throws
-    func recordCompletion(_ state: GameState, userID: String?, score: Int) throws
+}
+
+struct RestoredGameProgresses: Equatable {
+    let active: GameState?
+    let terminal: [GameState]
 }
 
 @MainActor
 final class SwiftDataGameProgressRepository: GameProgressRepository {
     private let context: ModelContext
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
 
     init(context: ModelContext) {
         self.context = context
     }
 
-    func latestProgress() throws -> GameState? {
+    func loadProgresses() throws -> RestoredGameProgresses {
         let descriptor = FetchDescriptor<PuzzleProgress>(
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         var didDeleteProgress = false
+        var active: GameState?
+        var terminal: [GameState] = []
         for progress in try context.fetch(descriptor) {
             do {
-                guard let state = try decoder.decode(GameStateSnapshot.self, from: progress.snapshotData).restoreState() else {
+                guard let state = try GameStateSnapshot.restoreState(
+                    from: progress.snapshotData,
+                    legacyUpdatedAt: progress.updatedAt
+                ) else {
                     context.delete(progress)
                     didDeleteProgress = true
                     continue
                 }
-                if state.isFailed || (state.isCompleted && state.hasRecordedCompletion) {
-                    context.delete(progress)
-                    didDeleteProgress = true
-                    continue
+                if state.isFailed || state.isCompleted {
+                    terminal.append(state)
+                } else if active == nil {
+                    active = state
                 }
-                if didDeleteProgress {
-                    try context.save()
-                }
-                return state
             } catch {
                 context.delete(progress)
                 didDeleteProgress = true
@@ -51,7 +55,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         if didDeleteProgress {
             try context.save()
         }
-        return nil
+        return RestoredGameProgresses(active: active, terminal: terminal)
     }
 
     func saveProgress(_ state: GameState) throws {
@@ -75,16 +79,6 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         for progress in try context.fetch(descriptor) {
             context.delete(progress)
         }
-        try context.save()
-    }
-
-    func recordCompletion(_ state: GameState, userID: String?, score: Int) throws {
-        let recordID = GameRecord.recordID(puzzleID: state.puzzleID, userID: userID)
-        let descriptor = FetchDescriptor<GameRecord>(
-            predicate: #Predicate { $0.id == recordID }
-        )
-        guard try context.fetch(descriptor).isEmpty else { return }
-        context.insert(GameRecord(state: state, userID: userID, score: score))
         try context.save()
     }
 }
