@@ -155,7 +155,7 @@ struct GameResultView: View {
 
     private var iconBackground: Color {
         switch result.outcome {
-        case .completed: return AppPalette.related
+        case .completed: return AppPalette.relatedFill
         case .failed: return AppPalette.errorFill
         }
     }

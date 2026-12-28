@@ -971,6 +971,9 @@ struct GameViewModelTests {
         repo.recordCompletionError = TestRepositoryError.forced
         var completedState = Self.state(emptyIndices: [2])
         completedState.values[2] = completedState.solutionBoard[2]
+        // 정답 확정 칸은 봉인 점수를 가져야 cellScores 불변식을 만족한다(스냅샷 왕복 통과).
+        completedState.cellScores[2] = ScoreCalculator.cellScore(
+            elapsedSeconds: 600, difficulty: completedState.difficulty)
         completedState.isCompleted = true
         completedState.completedAt = Date(timeIntervalSince1970: 1_000)
         completedState.elapsedSeconds = 600
@@ -1114,9 +1117,9 @@ struct GameViewModelTests {
         snapshot.hintsUsed = -1
         #expect(snapshot.restoreState() == nil)
 
-        // 현재 포맷 버전은 5다. 알 수 없는 상위 버전은 거부한다.
+        // 현재 포맷 버전은 6다. 알 수 없는 상위 버전은 거부한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
-        snapshot.version = 6
+        snapshot.version = 7
         #expect(snapshot.restoreState() == nil)
 
         // 정규화를 거치지 않은 v2 인메모리 값도 거부한다. `restorableVersions = [4]`가
@@ -1124,19 +1127,43 @@ struct GameViewModelTests {
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
         snapshot.version = 2
         #expect(snapshot.restoreState() == nil)
+
+        // cellScores 불변식 위반: 점수를 가진 빈 칸은 거부한다.
+        snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
+        snapshot.cellScores[2] = 500  // 칸 2는 비어 있는데 점수가 있다 → 불일치
+        #expect(snapshot.restoreState() == nil)
+
+        // cellScores 불변식 위반: 정답 확정 칸인데 점수가 없다.
+        var filled = Self.state(emptyIndices: [2])
+        filled.values[2] = filled.solutionBoard[2]  // 정답 확정
+        snapshot = GameStateSnapshot(state: filled)
+        snapshot.cellScores[2] = nil  // 점수 없음 → 불일치
+        #expect(snapshot.restoreState() == nil)
+    }
+
+    /// 봉인된 cellScores가 저장·복원 왕복에서 보존된다(불변식을 만족하는 상태).
+    @Test func snapshotRoundTripsSealedCellScores() throws {
+        var state = Self.state(emptyIndices: [2])
+        state.values[2] = state.solutionBoard[2]  // 정답 확정
+        state.cellScores[2] = 777
+        let data = try JSONEncoder().encode(GameStateSnapshot(state: state))
+        let restored = try #require(
+            try JSONDecoder().decode(GameStateSnapshot.self, from: data).restoreState())
+        #expect(restored.cellScores[2] == 777)
+        #expect(restored == state)
     }
 
     /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
-    @Test func snapshotEncodesVersion5WithoutHintHighlightKey() throws {
+    @Test func snapshotEncodesCurrentVersionWithoutHintHighlightKey() throws {
         let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
         let payload = try #require(
             try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         )
-        #expect(payload["version"] as? Int == 5)
+        #expect(payload["version"] as? Int == 6)
         #expect(payload["hintTargetIndices"] == nil)
         // 왕복이 성립한다.
         let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
-        #expect(decoded.version == 5)
+        #expect(decoded.version == 6)
         #expect(decoded.restoreState() != nil)
     }
 
@@ -1146,7 +1173,7 @@ struct GameViewModelTests {
         var payload = try #require(
             try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
         )
-        payload["version"] = 6
+        payload["version"] = 7
 
         let decoded = try JSONDecoder().decode(
             GameStateSnapshot.self,
@@ -1154,7 +1181,7 @@ struct GameViewModelTests {
         )
 
         // 상위 버전을 현재 버전으로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
-        #expect(decoded.version == 6)
+        #expect(decoded.version == 7)
         #expect(decoded.restoreState() == nil)
     }
 
@@ -1249,6 +1276,9 @@ struct GameViewModelTests {
         completedState.attemptID = "attempt-completed"
         completedState.puzzleID = "completed"
         completedState.values[2] = completedState.solutionBoard[2]
+        // 정답 확정 칸은 봉인 점수를 가져야 cellScores 불변식을 만족한다(스냅샷 왕복 통과).
+        completedState.cellScores[2] = ScoreCalculator.cellScore(
+            elapsedSeconds: 0, difficulty: completedState.difficulty)
         completedState.markCompleted(at: Date(timeIntervalSince1970: 150))
         let completedProgress = PuzzleProgress(
             state: completedState,
@@ -1274,6 +1304,85 @@ struct GameViewModelTests {
         #expect(restored.active?.puzzleID == "valid")
         #expect(restored.terminal.map(\.puzzleID) == ["completed", "failed"])
         #expect(Set(remaining.map(\.puzzleID)) == ["valid", "failed", "completed"])
+    }
+
+    // MARK: - 6-5 칸 소유 점수
+
+    /// 정답 칸을 확정하면 그 순간 경과초로 칸점수가 봉인되고 판 점수가 그만큼 오른다.
+    @Test func correctCellSealsScoreAtPlacementTime() {
+        let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: [2, 3])
+        state.elapsedSeconds = 10
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+
+        let before = model.score
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: state.solutionBoard[2])
+
+        let expectedCell = ScoreCalculator.cellScore(elapsedSeconds: 10, difficulty: .easy)
+        #expect(model.state.cellScores[2] == expectedCell)
+        #expect(model.score == before + expectedCell)
+    }
+
+    /// 봉인 점수가 그 순간 경과초에 의존한다(순서/경로 의존). 10초 봉인 > 100초 봉인.
+    @Test func sealedScoreDependsOnPlacementTime() {
+        func sealedAt(seconds: Int) -> Int {
+            let repo = FakeGameProgressRepository()
+            var state = Self.state(emptyIndices: [2, 3])
+            state.elapsedSeconds = seconds
+            let model = GameViewModel(
+                initialState: state, progressRepository: repo, recordRepository: repo)
+            model.handleTap(index: 2)
+            model.handleNumberTap(number: state.solutionBoard[2])
+            return model.state.cellScores[2] ?? -1
+        }
+        #expect(sealedAt(seconds: 10) > sealedAt(seconds: 100))
+    }
+
+    /// undo하면 봉인 점수가 보드와 함께 사라진다(판 점수 복귀).
+    @Test func undoRemovesSealedScoreWithBoard() {
+        let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: [2, 3])
+        state.elapsedSeconds = 10
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+
+        let before = model.score
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: state.solutionBoard[2])
+        #expect(model.score > before)
+
+        model.handleUndo()
+        #expect(model.state.cellScores[2] == nil)
+        #expect(model.score == before)
+    }
+
+    /// erase하면 봉인 점수가 사라지고, 재입력은 그 시점 경과초로 다시 봉인한다 — 파밍 이득 없음.
+    @Test func eraseThenReenterIsNotFarmableAndRebasesScore() {
+        let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: [2, 3])
+        state.elapsedSeconds = 10
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: state.solutionBoard[2])
+        let firstSeal = model.state.cellScores[2]
+        #expect(firstSeal != nil)
+
+        // 지우면 그 칸 점수가 빠진다.
+        model.handleTap(index: 2)
+        model.handleErase()
+        #expect(model.state.cellScores[2] == nil)
+
+        // 시간이 흐른 뒤 재입력하면 더 낮은 점수로 재봉인(파밍 손해). 한 칸은 한 번만 기여.
+        model.tick()
+        model.tick()
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: state.solutionBoard[2])
+        let secondSeal = model.state.cellScores[2]
+        #expect(secondSeal != nil)
+        #expect(secondSeal! < firstSeal!)
+        // 봉인 슬롯은 하나뿐이라 누적되지 않는다(점수는 재봉인값 하나만 반영).
+        #expect(model.state.cellScores.compactMap { $0 }.count == 1)
     }
 
     private static func state(emptyIndices: Set<Int>) -> GameState {

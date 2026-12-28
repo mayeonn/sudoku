@@ -20,6 +20,11 @@
 //
 // 필드 추가 기준: **되돌릴 수 있는 값만 추가한다.** 판당 한 번만 증가하거나
 // 시간에 따라 단조 증가하는 값, 종료 상태, 퍼즐 정의는 여기에 넣지 않는다.
+//
+// cellScores(6-5)는 여기에 들어간다. 칸 점수는 values와 생사를 같이하는 **보드층 소유물**
+// 이라 되돌려야 정합이 맞는다(값은 비었는데 점수는 남는 중간 상태가 없어야 한다). 오답 감산을
+// 거는 mistakeCount는 "되돌리면 안 되는 누적값"이라 그대로 BoardEdit 밖에 있다 — 두 상태가
+// 서로 다른 범주에 올바르게 배치된다.
 
 import Foundation
 
@@ -29,6 +34,7 @@ import Foundation
 struct BoardEdit: Equatable {
     private let values: [Int?]
     private let pencilMarks: [Set<Int>]
+    private let cellScores: [Int?]
     private let errorIndices: Set<Int>
     private let selectedIndices: Set<Int>
     private let highlightedNumber: Int?
@@ -39,6 +45,7 @@ struct BoardEdit: Equatable {
     init(state: GameState) {
         values = state.values
         pencilMarks = state.pencilMarks
+        cellScores = state.cellScores
         errorIndices = state.errorIndices
         selectedIndices = state.selectedIndices
         highlightedNumber = state.highlightedNumber
@@ -53,6 +60,7 @@ struct BoardEdit: Equatable {
     func apply(to state: inout GameState) {
         state.values = values
         state.pencilMarks = pencilMarks
+        state.cellScores = cellScores
         state.errorIndices = errorIndices
         state.selectedIndices = selectedIndices
         state.highlightedNumber = highlightedNumber

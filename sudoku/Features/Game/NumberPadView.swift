@@ -169,7 +169,7 @@ private struct NumberPadButton: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
         .background(
-            isPinned || isPressing ? AppPalette.selection : AppPalette.controlSurface,
+            isPinned || isPressing ? AppPalette.selectionFill : AppPalette.controlSurface,
             in: RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
         )
         // 고정 숫자 강조 테두리.

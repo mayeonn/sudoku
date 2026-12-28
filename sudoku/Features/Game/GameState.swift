@@ -37,6 +37,14 @@ struct GameState: Equatable {
     /// 5-1단계에서 근거 강조가 더해지면 그 보정이 필드마다 한 줄씩 늘어나므로
     /// 두 집합을 한 값 타입으로 묶고 저장 경로에서 뺐다.
     var hintHighlight: HintHighlight
+    /// 각 칸의 확정 점수 원장(6-5). 플레이어가 정답으로 확정한 칸만 값을 갖고 나머지는 nil.
+    ///
+    /// **불변식**: `cellScores[i] != nil` ⟺ `values[i] == solutionBoard[i] && !isGiven[i]`.
+    /// 정답 확정 순간 그 시점 경과초로 봉인한 칸점수가 들어가고, erase/undo로 `values[i]`가
+    /// 정답이 아니게 되면 함께 nil이 된다(`BoardEdit`가 values와 같이 되돌린다). 판 점수는 이
+    /// 배열의 합에서 오답 감산을 뺀 **파생값**이다 — 별도 누적 변수를 두지 않으므로 "입력→undo→
+    /// 재입력" 파밍이 상태 모델에서 표현 불가능하다. `BoardEdit`에 포함되는 유일한 "점수" 상태다.
+    var cellScores: [Int?]
     var errorIndices: Set<Int>
     var mistakeCount: Int
     var mistakeLimit: Int?
@@ -70,6 +78,7 @@ struct GameState: Equatable {
         fixedMode: FixedNumberMode = .inactive,
         inputMode: InputMode = .normal,
         hintHighlight: HintHighlight = .empty,
+        cellScores: [Int?]? = nil,
         errorIndices: Set<Int> = [],
         mistakeCount: Int = 0,
         mistakeLimit: Int? = 3,
@@ -85,6 +94,7 @@ struct GameState: Equatable {
         precondition(puzzleBoard.count == 81)
         precondition(solutionBoard.count == 81)
         precondition(pencilMarks.count == 81)
+        if let cellScores { precondition(cellScores.count == 81) }
         self.attemptID = attemptID
         self.puzzleID = puzzleID
         self.skeletonID = skeletonID
@@ -100,6 +110,7 @@ struct GameState: Equatable {
         self.fixedMode = fixedMode
         self.inputMode = inputMode
         self.hintHighlight = hintHighlight
+        self.cellScores = cellScores ?? Array(repeating: nil, count: 81)
         self.errorIndices = errorIndices
         self.mistakeCount = mistakeCount
         self.mistakeLimit = mistakeLimit

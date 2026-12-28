@@ -20,8 +20,15 @@ final class GameViewModel {
     struct GameplayFeedbackEvent: Equatable {
         enum Kind: Equatable {
             case invalidAction
-            case incorrectEntry
-            case mistakeLimitReached
+            /// 오답. `penalty`는 이번 오답으로 깎인 점수(양수). View가 경고 햅틱 + "−N" 팝업으로
+            /// 소비한다. 오답 카운트는 즉시 오답 모드(`errorMode == .immediate`)에서만 증가하므로
+            /// 이 이벤트도 그 모드에서만 발행된다 — manual 판에서는 오답이 점수를 깎지 않고
+            /// 이 이벤트도 나오지 않는다(오답 노출이 설정을 무력화하지 않는 경계가 자연히 성립).
+            case incorrectEntry(penalty: Int)
+            case mistakeLimitReached(penalty: Int)
+            /// 정답 칸 확정으로 점수를 봉인했다. `points`는 이번 입력으로 더해진 칸점수 합.
+            /// View가 "+N" 플로팅 팝업 + 성공 햅틱으로 소비한다.
+            case scoreGain(points: Int)
         }
 
         var kind: Kind = .invalidAction
@@ -325,6 +332,9 @@ final class GameViewModel {
         for index in targets {
             state.values[index] = nil
             state.pencilMarks[index] = []
+            // 정답 칸을 지우면 봉인 점수도 함께 사라진다(cellScores 불변식 유지). 판 점수가
+            // 그만큼 줄어든다. 재입력하면 그 시점 경과초로 다시 봉인되므로 파밍 이득이 없다.
+            state.cellScores[index] = nil
         }
         state.errorIndices = recalculatedErrors(for: state)
         self.state = state
@@ -638,12 +648,26 @@ final class GameViewModel {
             }
             guard !changing.isEmpty else { return .ignored }
             pushUndoEdit(undoEdit)
+            var sealedPoints = 0
             for index in changing {
                 let oldValue = state.values[index]
                 state.values[index] = number
                 state.pencilMarks[index] = []
                 removePencilMark(number, fromPeersOf: index, in: &state)
-                if state.errorMode == .immediate, state.solutionBoard[index] != number, oldValue != number {
+                if state.solutionBoard[index] == number {
+                    // 정답으로 **처음** 확정된 칸. 이 순간의 경과초로 칸점수를 봉인한다.
+                    // cellScores 불변식(cellScores[i] != nil ⟺ 정답 확정 && !given)을 유지하는
+                    // 유일한 쓰기 지점이다. 봉인은 한 번만 — replaceable 필터가 정답 칸 덮어쓰기를
+                    // 막으므로 같은 칸이 다시 이 분기에 들어오지 않는다.
+                    if state.cellScores[index] == nil {
+                        let points = ScoreCalculator.cellScore(
+                            elapsedSeconds: state.elapsedSeconds,
+                            difficulty: state.difficulty
+                        )
+                        state.cellScores[index] = points
+                        sealedPoints += points
+                    }
+                } else if state.errorMode == .immediate, oldValue != number {
                     state.mistakeCount += 1
                     if let limit = state.mistakeLimit, state.mistakeCount >= limit {
                         state.mistakeCount = limit
@@ -652,8 +676,17 @@ final class GameViewModel {
                     }
                 }
             }
+            // 피드백 우선순위: 실패 > 오답 > 득점. 한 입력에서 득점과 오답이 동시에 나면
+            // (드래그 다중 선택) 더 중요한 오답 신호를 낸다. 득점 팝업은 오답이 없을 때만.
             if state.mistakeCount > mistakeCountBeforeInput {
-                feedbackKind = state.isFailed ? .mistakeLimitReached : .incorrectEntry
+                let addedMistakes = state.mistakeCount - mistakeCountBeforeInput
+                let penalty = addedMistakes * ScoreCalculator.mistakePenalty(for: state.difficulty)
+                feedbackKind =
+                    state.isFailed
+                    ? .mistakeLimitReached(penalty: penalty)
+                    : .incorrectEntry(penalty: penalty)
+            } else if sealedPoints > 0 {
+                feedbackKind = .scoreGain(points: sealedPoints)
             }
             state.errorIndices = state.errorMode == .immediate ? recalculatedErrors(for: state) : []
             if !state.isFailed, isCompleted(state) {

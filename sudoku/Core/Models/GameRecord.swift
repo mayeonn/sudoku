@@ -10,9 +10,12 @@ nonisolated enum ScoreFormulaVersion: Int, Equatable, Sendable, CaseIterable {
     /// 기준시간 이하가 전부 만점으로 뭉치는 D9 변별력 문제가 있었다. 현재 생성 경로는 쓰지 않고,
     /// 과거 개발 기록 구분을 위해 유지한다.
     case v1 = 1
-    /// 로그시간 로지스틱 × 지수 오답패널티(`ScoreCalculator` 현재 공식). par에서 base,
-    /// 평탄 구간 없음, 상·하한 점근선. 신규 완료 기록이 쓰는 공식이다.
+    /// 로그시간 로지스틱 × 지수 오답패널티(전판 1회, 순서 무관). par에서 base, 평탄 구간 없음.
+    /// 칸 단위 모델(v3)로 교체됐고, 과거 개발 기록 구분을 위해 유지한다.
     case v2 = 2
+    /// 칸 단위 즉시 가산(6-5). 정답 칸마다 확정 순간 경과초로 봉인한 칸점수의 합에서 오답 감산.
+    /// 순서 의존. 신규 완료 기록이 쓰는 공식이다.
+    case v3 = 3
 }
 
 nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
@@ -52,7 +55,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         self.score = score
         errorMode = state.errorMode
         mistakeLimit = state.mistakeLimit
-        scoreFormulaVersion = .v2
+        scoreFormulaVersion = .v3
     }
 
     init(
@@ -61,7 +64,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         userID: String?, score: Int,
         errorMode: GameErrorMode = .immediate,
         mistakeLimit: Int? = nil,
-        scoreFormulaVersion: ScoreFormulaVersion = .v2
+        scoreFormulaVersion: ScoreFormulaVersion = .v3
     ) {
         self.id = id
         self.puzzleID = puzzleID

@@ -110,7 +110,7 @@ private struct GameToolButton: View {
             .padding(.vertical, 6)
             .foregroundStyle(isActive ? AppPalette.accent : Color.primary)
             .background(
-                isActive ? AppPalette.selection : Color.clear,
+                isActive ? AppPalette.selectionFill : Color.clear,
                 in: RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
             )
             .overlay {

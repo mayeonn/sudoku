@@ -133,7 +133,7 @@ struct SudokuGridView: View {
             }
             if touchFeedback.pressedIndex == index {
                 Rectangle()
-                    .fill(AppPalette.sameNumber)
+                    .fill(AppPalette.sameNumberFill)
             }
             cellContent(index: index, cellSize: cellSize)
         }
@@ -177,7 +177,7 @@ struct SudokuGridView: View {
                         let isMatch = number == highlightedNumber
                         Text(marks.contains(number) ? "\(number)" : " ")
                             .font(.system(size: markFont, weight: isMatch ? .bold : .regular))
-                            .foregroundStyle(isMatch ? AppPalette.pencilMatchText : Color.secondary)
+                            .foregroundStyle(isMatch ? AppPalette.accent : Color.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
@@ -304,15 +304,15 @@ struct SudokuGridView: View {
         case .normal:
             return AppPalette.cardSurface
         case .related:
-            return AppPalette.related
+            return AppPalette.relatedFill
         case .sameNumber:
-            return AppPalette.sameNumber
+            return AppPalette.sameNumberFill
         case .hintEvidence:
-            return AppPalette.hintEvidence
+            return AppPalette.hintEvidenceFill
         case .hintTarget:
-            return AppPalette.hintTarget
+            return AppPalette.hintTargetFill
         case .selected:
-            return AppPalette.selection
+            return AppPalette.selectionFill
         case .error:
             return AppPalette.errorFill
         }

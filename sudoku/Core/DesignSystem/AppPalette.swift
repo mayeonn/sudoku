@@ -6,6 +6,7 @@ import UIKit
 
 /// Accent asset과 iOS 의미색을 조합한 앱 팔레트.
 /// 고정 의미색의 반투명 상태는 대비 증가 환경에서 alpha를 함께 올린다.
+/// https://developer.apple.com/design/human-interface-guidelines/color
 enum AppPalette {
     static let background = Color(uiColor: .systemBackground)
     static let cardSurface = Color(uiColor: .secondarySystemBackground)
@@ -15,15 +16,14 @@ enum AppPalette {
     /// 앱 accent의 단일 원천은 Asset Catalog의 AccentColor다.
     static let accent = Color.accentColor
 
-    static let related = accent.opacity(0.08)
-    static let sameNumber = adaptiveFill(
+    static let relatedFill = accent.opacity(0.08)
+    static let sameNumberFill = adaptiveFill(
         base: { _ in .systemTeal },
-        lightAlpha: 0.18,
-        darkAlpha: 0.26,
-        highContrastAlpha: 0.36
+        lightAlpha: 0.36,
+        darkAlpha: 0.36,
+        highContrastAlpha: 0.40
     )
-    static let pencilMatchText = Color(uiColor: .systemTeal)
-    static let selection = accent.opacity(0.24)
+    static let selectionFill = accent.opacity(0.24)
     static let errorFill = adaptiveFill(
         base: { _ in .systemRed },
         lightAlpha: 0.18,
@@ -31,13 +31,13 @@ enum AppPalette {
         highContrastAlpha: 0.34
     )
     static let errorText = Color(uiColor: .systemRed)
-    static let hintEvidence = adaptiveFill(
+    static let hintEvidenceFill = adaptiveFill(
         base: { _ in .systemYellow },
         lightAlpha: 0.15,
         darkAlpha: 0.18,
         highContrastAlpha: 0.28
     )
-    static let hintTarget = adaptiveFill(
+    static let hintTargetFill = adaptiveFill(
         base: { _ in .systemOrange },
         lightAlpha: 0.30,
         darkAlpha: 0.34,
