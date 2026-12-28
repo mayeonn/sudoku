@@ -4,6 +4,7 @@
 // Solver 논리 기법, backtracking, 난이도 분석 테스트.
 
 import Testing
+
 @testable import sudoku
 
 struct SolverTests {
@@ -30,7 +31,7 @@ struct SolverTests {
         // 첫 행에 2~9를 채우고 (0,0)만 비움 → naked single = 1
         var cells = Array(repeating: Cell(), count: 81)
         for col in 1..<9 {
-            cells[col] = Cell(value: col + 1, isGiven: true) // 2~9
+            cells[col] = Cell(value: col + 1, isGiven: true)  // 2~9
         }
         let board = Board(cells: cells)
         let step = Solver.nextLogicalStep(board: board)
@@ -82,7 +83,7 @@ struct SolverTests {
     @Test func solveValidPuzzle() {
         // 간단한 퍼즐 (첫 행 빈 칸 하나)
         var cells = Array(repeating: Cell(), count: 81)
-        let firstRow = [0, 2, 3, 4, 5, 6, 7, 8, 9] // 0 = 빈칸 → 정답 1
+        let firstRow = [0, 2, 3, 4, 5, 6, 7, 8, 9]  // 0 = 빈칸 → 정답 1
         for col in 0..<9 {
             if firstRow[col] == 0 {
                 cells[col] = Cell(value: nil, isGiven: false)
@@ -209,21 +210,66 @@ struct SolverTests {
         #expect(step?.technique == .xWing)
         // 근거 셀은 정확히 4개 (두 행/열의 교차 4점)
         #expect(step?.evidenceCells.count == 4)
-        #expect(step?.evidenceCells == [
-            CellPosition(row: 4, column: 5),
-            CellPosition(row: 4, column: 7),
-            CellPosition(row: 8, column: 5),
-            CellPosition(row: 8, column: 7)
-        ])
+        #expect(
+            step?.evidenceCells == [
+                CellPosition(row: 4, column: 5),
+                CellPosition(row: 4, column: 7),
+                CellPosition(row: 8, column: 5),
+                CellPosition(row: 8, column: 7),
+            ])
         // focus 값은 단일 숫자 4
         #expect(step?.focusValues == [4])
         // X-Wing은 배치가 아닌 제거만 수행
         #expect(step?.placements.isEmpty == true)
         // 모든 제거 위치와 값 검증 (row-major 정렬)
-        #expect(step?.eliminations == [
-            CandidateElimination(position: CellPosition(row: 5, column: 5), values: [4]),
-            CandidateElimination(position: CellPosition(row: 6, column: 5), values: [4])
-        ])
+        #expect(
+            step?.eliminations == [
+                CandidateElimination(position: CellPosition(row: 5, column: 5), values: [4]),
+                CandidateElimination(position: CellPosition(row: 6, column: 5), values: [4]),
+            ])
+    }
+
+    // MARK: - Swordfish 테스트
+
+    @Test func swordfishDetectedWithSixEvidenceCells() {
+        // 실제 생성 퍼즐(hard, seed=90)의 풀이 도중 스냅샷 보드에서
+        // 첫 논리 step이 Swordfish로 탐지된다.
+        //
+        // Swordfish는 X-Wing의 3행/3열 일반화다. 값 7의 후보가 3개 행(1, 4, 6)에
+        // 정확히 3개 열(4, 7, 8)로 덮이므로, 그 3개 열의 나머지 셀에서 7을 제거한다.
+        // X-Wing과 달리 각 행의 후보가 2개 또는 3개일 수 있어 근거 셀은 4개가 아니다.
+        //
+        // 이 테스트는 탐지 정확성을 생성 수율과 분리해 고정한다.
+        // 잘못된 제거는 유일해 판정 자체를 틀리게 만들므로 제거 목록 전체를 검증한다.
+        let board = makeBoard(
+            "086120050149605802052900100461752008593846200827319645635201480278403500914500020"
+        )
+        let step = Solver.nextLogicalStep(board: board)
+
+        #expect(step?.technique == .swordfish)
+        #expect(step?.focusValues == [7])
+        // Swordfish는 배치가 아닌 제거만 수행
+        #expect(step?.placements.isEmpty == true)
+        // 근거 셀: 3개 행 × 해당 행의 후보 열 (row-major 정렬)
+        #expect(
+            step?.evidenceCells == [
+                CellPosition(row: 1, column: 4),
+                CellPosition(row: 1, column: 7),
+                CellPosition(row: 4, column: 7),
+                CellPosition(row: 4, column: 8),
+                CellPosition(row: 6, column: 4),
+                CellPosition(row: 6, column: 8),
+            ])
+        // 덮인 3개 열(4, 7, 8)에서 근거 행(1, 4, 6)을 제외한 모든 7 후보 제거
+        #expect(
+            step?.eliminations == [
+                CandidateElimination(position: CellPosition(row: 0, column: 8), values: [7]),
+                CandidateElimination(position: CellPosition(row: 2, column: 4), values: [7]),
+                CandidateElimination(position: CellPosition(row: 2, column: 7), values: [7]),
+                CandidateElimination(position: CellPosition(row: 2, column: 8), values: [7]),
+                CandidateElimination(position: CellPosition(row: 8, column: 4), values: [7]),
+                CandidateElimination(position: CellPosition(row: 8, column: 8), values: [7]),
+            ])
     }
 
     // MARK: - 충돌 보드에서 nextLogicalStep 거부 테스트
@@ -265,7 +311,7 @@ struct SolverTests {
         var cells = Array(repeating: Cell(), count: 81)
         // 같은 열에 1 중복 배치 → 사전 유효성 검사에서 unsolvable 판정
         cells[0] = Cell(value: 1, isGiven: true)
-        cells[9] = Cell(value: 1, isGiven: true) // 같은 열에 1 중복
+        cells[9] = Cell(value: 1, isGiven: true)  // 같은 열에 1 중복
         let board = Board(cells: cells)
 
         let analysis = Solver.analyzeDifficulty(board: board)
@@ -290,6 +336,7 @@ struct SolverTests {
         #expect(SolveTechnique.hiddenPair < SolveTechnique.pointingPair)
         #expect(SolveTechnique.pointingPair < SolveTechnique.boxLineReduction)
         #expect(SolveTechnique.boxLineReduction < SolveTechnique.xWing)
+        #expect(SolveTechnique.xWing < SolveTechnique.swordfish)
     }
 
     // MARK: - CellPosition Comparable
@@ -299,14 +346,15 @@ struct SolverTests {
             CellPosition(row: 8, column: 0),
             CellPosition(row: 0, column: 5),
             CellPosition(row: 0, column: 2),
-            CellPosition(row: 3, column: 3)
+            CellPosition(row: 3, column: 3),
         ]
         let sorted = positions.sorted()
-        #expect(sorted == [
-            CellPosition(row: 0, column: 2),
-            CellPosition(row: 0, column: 5),
-            CellPosition(row: 3, column: 3),
-            CellPosition(row: 8, column: 0)
-        ])
+        #expect(
+            sorted == [
+                CellPosition(row: 0, column: 2),
+                CellPosition(row: 0, column: 5),
+                CellPosition(row: 3, column: 3),
+                CellPosition(row: 8, column: 0),
+            ])
     }
 }

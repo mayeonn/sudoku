@@ -186,7 +186,7 @@ struct PuzzleGeneratorTests {
         let cases: [(Difficulty, UInt64)] = [
             (.easy, 1),
             (.normal, 1),
-            (.hard, 5)
+            (.hard, 9)
         ]
         for (difficulty, seed) in cases {
             var rng = SeededRandomNumberGenerator(seed: seed)
@@ -209,7 +209,8 @@ struct PuzzleGeneratorTests {
                 case .normal:
                     #expect(highest > .hiddenSingle && highest < .xWing)
                 case .hard:
-                    #expect(highest == .xWing)
+                    // Hard = X-Wing 또는 Swordfish (기법 사다리 확장)
+                    #expect(highest == .xWing || highest == .swordfish)
                 }
             }
         }

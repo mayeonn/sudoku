@@ -87,17 +87,53 @@ common_args=(
 
 export NSUnbufferedIO=YES
 
+# 검증 시간 상한(초). 0이면 상한 없음.
+# 목적: 느려진 테스트 하나가 호출자의 전체 시간 예산을 소진하는 것을 막는다.
+# 상한을 넘기면 xcodebuild를 종료하고 exit 124로 끝내 "검증이 너무 오래 걸림"을 분명히 알린다.
+# macOS에는 GNU timeout이 없어 watchdog 서브셸로 구현한다.
+TEST_TIMEOUT_SECONDS="${TEST_TIMEOUT_SECONDS:-900}"
+
+run_with_timeout() {
+  if [[ "$TEST_TIMEOUT_SECONDS" -le 0 ]]; then
+    "$@"
+    return $?
+  fi
+
+  "$@" &
+  local command_pid=$!
+
+  ( sleep "$TEST_TIMEOUT_SECONDS"; kill -TERM "$command_pid" 2>/dev/null ) &
+  local watchdog_pid=$!
+
+  local status=0
+  wait "$command_pid" || status=$?
+
+  # watchdog이 아직 대기 중이면 정리한다.
+  kill "$watchdog_pid" 2>/dev/null || true
+  wait "$watchdog_pid" 2>/dev/null || true
+
+  # SIGTERM(128+15)으로 종료됐다면 watchdog이 끊은 것으로 간주한다.
+  if [[ "$status" -eq 143 ]]; then
+    echo "==> 검증이 ${TEST_TIMEOUT_SECONDS}초 상한을 초과해 중단했습니다." >&2
+    echo "==> 느린 테스트를 확인하거나 TEST_TIMEOUT_SECONDS로 상한을 조정하세요." >&2
+    return 124
+  fi
+  return "$status"
+}
+
 echo "==> mode: $MODE"
 echo "==> project: $PROJECT"
 echo "==> scheme: $SCHEME"
 echo "==> derived data: $DERIVED_DATA_PATH"
 
+echo "==> timeout: ${TEST_TIMEOUT_SECONDS}s"
+
 if [[ "$MODE" == "build" ]]; then
-  xcodebuild \
+  run_with_timeout xcodebuild \
     "${common_args[@]}" \
     -destination "generic/platform=iOS Simulator" \
     build
-  exit 0
+  exit $?
 fi
 
 DESTINATION="$(select_destination)"
@@ -105,21 +141,21 @@ echo "==> destination: $DESTINATION"
 
 case "$MODE" in
   unit)
-    xcodebuild \
+    run_with_timeout xcodebuild \
       "${common_args[@]}" \
       -destination "$DESTINATION" \
       -only-testing:"$UNIT_TEST_TARGET" \
       test
     ;;
   ui)
-    xcodebuild \
+    run_with_timeout xcodebuild \
       "${common_args[@]}" \
       -destination "$DESTINATION" \
       -only-testing:"$UI_TEST_TARGET" \
       test
     ;;
   all)
-    xcodebuild \
+    run_with_timeout xcodebuild \
       "${common_args[@]}" \
       -destination "$DESTINATION" \
       test

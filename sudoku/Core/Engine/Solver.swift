@@ -2,7 +2,7 @@
 // sudoku
 //
 // 스도쿠 논리 풀이 엔진.
-// 7개 기법(Naked Single~X-Wing)을 순서대로 탐지하여 SolveStep을 생성하고,
+// 8개 기법(Naked Single~Swordfish)을 순서대로 탐지하여 SolveStep을 생성하고,
 // private SolvingState가 유일한 변경 통로(원자적 apply)를 통해 보드와 후보를 누적 갱신한다.
 // 내부 backtracking은 solve와 countSolutions에서 재사용하되,
 // nodeLimit으로 bounded되어 무한 실행을 방지한다.
@@ -17,10 +17,13 @@
 
 // MARK: - SolveTechnique
 
-/// 솔버가 지원하는 7개 논리 기법. 탐색 우선순위 순서.
+/// 솔버가 지원하는 8개 논리 기법. 탐색 우선순위 순서.
 /// Easy: nakedSingle, hiddenSingle
 /// Normal: nakedPair, hiddenPair, pointingPair, boxLineReduction
-/// Hard: xWing
+/// Hard: xWing, swordfish
+///
+/// Comparable rawValue 서열이 곧 난이도 사다리다.
+/// swordfish는 X-Wing의 3행/3열 일반화로, X-Wing 바로 다음 순위에 위치한다.
 nonisolated enum SolveTechnique: Int, Sendable, Comparable, CaseIterable {
     case nakedSingle = 0
     case hiddenSingle = 1
@@ -29,6 +32,7 @@ nonisolated enum SolveTechnique: Int, Sendable, Comparable, CaseIterable {
     case pointingPair = 4
     case boxLineReduction = 5
     case xWing = 6
+    case swordfish = 7
 
     nonisolated static func < (lhs: SolveTechnique, rhs: SolveTechnique) -> Bool {
         lhs.rawValue < rhs.rawValue
@@ -129,7 +133,7 @@ nonisolated enum SolutionCount: Sendable, Equatable {
 // MARK: - Difficulty
 
 /// 퍼즐 난이도 등급.
-/// 기법 경계: Easy=singles only, Normal=pairs·pointing·box-line, Hard=X-Wing.
+/// 기법 경계: Easy=singles only, Normal=pairs·pointing·box-line, Hard=X-Wing·Swordfish.
 /// Comparable: easy < normal < hard. 생성기의 목표 초과 판정(> difficulty)에 사용한다.
 nonisolated enum Difficulty: Int, Sendable, Equatable, CaseIterable, Comparable {
     case easy = 0
@@ -144,21 +148,21 @@ nonisolated enum Difficulty: Int, Sendable, Equatable, CaseIterable, Comparable 
 // MARK: - DifficultyAnalysisOutcome
 
 /// 난이도 분석 과정의 완료 상태.
-/// solvedLogically: 7개 기법만으로 완전히 풀림.
-/// solvedUsingBacktracking: 7개 기법 후 미완성이지만 backtracking으로 해를 찾음.
+/// solvedLogically: 8개 기법만으로 완전히 풀림.
+/// solvedUsingBacktracking: 8개 기법 후 미완성이지만 backtracking으로 해를 찾음.
 /// unsolvable: 논리+backtracking 모두 해 없음.
 /// searchExhausted: nodeLimit 도달로 분석 불완전.
 ///
 /// requiresGuessing은 solvedUsingBacktracking일 때만 true.
-/// 이는 "이 엔진의 7개 기법으로는 논리적 완성 불가"라는 뜻이지,
-/// Swordfish 등 상위 기법으로도 불가능하다는 증명이 아님을 문서화한다.
+/// 이는 "이 엔진의 8개 기법으로는 논리적 완성 불가"라는 뜻이지,
+/// XY-Wing 등 상위 기법으로도 불가능하다는 증명이 아님을 문서화한다.
 nonisolated enum DifficultyAnalysisOutcome: Sendable, Equatable {
     case solvedLogically
     case solvedUsingBacktracking
     case unsolvable
     case searchExhausted
 
-    /// 7개 기법으로 완전 풀이가 불가능해 backtracking이 필요했는지.
+    /// 8개 기법으로 완전 풀이가 불가능해 backtracking이 필요했는지.
     var requiresGuessing: Bool {
         self == .solvedUsingBacktracking
     }
@@ -306,7 +310,7 @@ nonisolated enum Solver {
     }
 
     /// 논리 기법을 반복 적용하여 난이도를 분석한다.
-    /// 7개 기법으로 완성하지 못하면 backtracking을 시도해 outcome을 결정한다.
+    /// 8개 기법으로 완성하지 못하면 backtracking을 시도해 outcome을 결정한다.
     nonisolated static func analyzeDifficulty(board: Board, nodeLimit: Int = 100_000) -> DifficultyAnalysis {
         // 사전 유효성 검사
         if !isConsistent(board: board) {
@@ -375,7 +379,7 @@ nonisolated enum Solver {
     /// highestTechnique 기반으로 난이도 등급을 결정한다.
     /// Easy: singles만 사용 (nakedSingle, hiddenSingle)
     /// Normal: pairs/pointing/box-line 사용 (nakedPair~boxLineReduction)
-    /// Hard: X-Wing 사용
+    /// Hard: X-Wing 또는 Swordfish 사용
     private static func classifyDifficulty(highest: SolveTechnique?) -> Difficulty {
         guard let highest = highest else { return .easy }
         switch highest {
@@ -383,7 +387,7 @@ nonisolated enum Solver {
             return .easy
         case .nakedPair, .hiddenPair, .pointingPair, .boxLineReduction:
             return .normal
-        case .xWing:
+        case .xWing, .swordfish:
             return .hard
         }
     }
@@ -581,7 +585,7 @@ private nonisolated struct SolvingState {
 
     // MARK: - 기법 탐색
 
-    /// 우선순위 순서대로 7개 기법을 시도하여 첫 번째 유효한 step을 반환한다.
+    /// 우선순위 순서대로 8개 기법을 시도하여 첫 번째 유효한 step을 반환한다.
     mutating func findNextStep() -> SolveStep? {
         // 기법 우선순위: 가장 쉬운 것부터
         if let step = findNakedSingle() { return step }
@@ -591,6 +595,7 @@ private nonisolated struct SolvingState {
         if let step = findPointingPair() { return step }
         if let step = findBoxLineReduction() { return step }
         if let step = findXWing() { return step }
+        if let step = findSwordfish() { return step }
         return nil
     }
 
@@ -1142,6 +1147,135 @@ private nonisolated struct SolvingState {
                         let sortedEliminations = eliminations.sorted { $0.position < $1.position }
                         return SolveStep(
                             technique: .xWing,
+                            evidenceCells: evidence,
+                            focusValues: [value],
+                            placements: [],
+                            eliminations: sortedEliminations
+                        )
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    // MARK: - 8. Swordfish
+
+    /// X-Wing의 3행/3열 일반화.
+    /// 어떤 숫자가 3개 행에서 각각 2~3개 열에만 후보로 존재하고,
+    /// 그 열들의 합집합이 정확히 3개일 때, 해당 3개 열의 다른 행 셀에서 그 숫자를 제거한다.
+    /// 열 기반은 대칭(3열에서 2~3개 행, 합집합 행이 3개).
+    ///
+    /// 후보 행/열을 2~3개 후보만 갖도록 먼저 좁혀 3중 조합 폭발을 억제한다.
+    /// X-Wing(정확히 2행/2열)과 겹치지 않도록 합집합 열/행이 정확히 3개인 경우만 채택한다.
+    private func findSwordfish() -> SolveStep? {
+        for value in 1...9 {
+            let bit = CandidateGrid.bit(for: value)
+
+            // 행 기반 Swordfish: 후보가 2~3개 열에만 있는 행 수집
+            var rowPositions: [(row: Int, cols: [Int])] = []
+            for row in 0..<9 {
+                var cols: [Int] = []
+                for col in 0..<9 {
+                    let idx = row * 9 + col
+                    guard board.cells[idx].value == nil else { continue }
+                    if candidates[idx] & bit != 0 {
+                        cols.append(col)
+                    }
+                }
+                if cols.count == 2 || cols.count == 3 {
+                    rowPositions.append((row, cols))
+                }
+            }
+
+            if let step = swordfishStep(
+                value: value, bit: bit, lines: rowPositions, isRowBased: true
+            ) {
+                return step
+            }
+
+            // 열 기반 Swordfish: 후보가 2~3개 행에만 있는 열 수집
+            var colPositions: [(col: Int, rows: [Int])] = []
+            for col in 0..<9 {
+                var rows: [Int] = []
+                for row in 0..<9 {
+                    let idx = row * 9 + col
+                    guard board.cells[idx].value == nil else { continue }
+                    if candidates[idx] & bit != 0 {
+                        rows.append(row)
+                    }
+                }
+                if rows.count == 2 || rows.count == 3 {
+                    colPositions.append((col, rows))
+                }
+            }
+
+            if let step = swordfishStep(
+                value: value, bit: bit, lines: colPositions, isRowBased: false
+            ) {
+                return step
+            }
+        }
+        return nil
+    }
+
+    /// Swordfish 3-line 조합을 탐색해 step을 만드는 헬퍼.
+    /// isRowBased=true면 lines는 (base=row, cross=cols), cross(열)에서 제거.
+    /// isRowBased=false면 lines는 (base=col, cross=rows), cross(행)에서 제거.
+    private func swordfishStep(
+        value: Int,
+        bit: UInt16,
+        lines: [(Int, [Int])],
+        isRowBased: Bool
+    ) -> SolveStep? {
+        guard lines.count >= 3 else { return nil }
+
+        for i in 0..<lines.count {
+            for j in (i + 1)..<lines.count {
+                for k in (j + 1)..<lines.count {
+                    let base1 = lines[i].0, base2 = lines[j].0, base3 = lines[k].0
+                    // 세 라인의 cross 인덱스 합집합이 정확히 3개여야 한다.
+                    var crossSet: Set<Int> = []
+                    crossSet.formUnion(lines[i].1)
+                    crossSet.formUnion(lines[j].1)
+                    crossSet.formUnion(lines[k].1)
+                    guard crossSet.count == 3 else { continue }
+
+                    let crosses = crossSet.sorted()
+                    let bases = [base1, base2, base3]
+
+                    // cross 라인의 base 이외 셀에서 값 제거
+                    var eliminations: [CandidateElimination] = []
+                    for cross in crosses {
+                        for other in 0..<9 {
+                            if bases.contains(other) { continue }
+                            let idx: Int = isRowBased
+                                ? other * 9 + cross   // cross=col, other=row
+                                : cross * 9 + other   // cross=row, other=col
+                            guard board.cells[idx].value == nil else { continue }
+                            if candidates[idx] & bit != 0 {
+                                let pos = CellPosition(row: idx / 9, column: idx % 9)
+                                eliminations.append(
+                                    CandidateElimination(position: pos, values: [value])
+                                )
+                            }
+                        }
+                    }
+
+                    if !eliminations.isEmpty {
+                        // 근거 셀: 세 base 라인에서 값이 후보인 모든 cross 셀
+                        var evidence: [CellPosition] = []
+                        for (base, crossList) in lines where bases.contains(base) {
+                            for cross in crossList {
+                                let (r, c) = isRowBased
+                                    ? (base, cross)
+                                    : (cross, base)
+                                evidence.append(CellPosition(row: r, column: c))
+                            }
+                        }
+                        let sortedEliminations = eliminations.sorted { $0.position < $1.position }
+                        return SolveStep(
+                            technique: .swordfish,
                             evidenceCells: evidence,
                             focusValues: [value],
                             placements: [],
