@@ -2,7 +2,7 @@
 // sudokuTests
 //
 // public v1 사용자 데이터가 **최신 빌드의 운영 load 경로**로 복원되는지 검증하는 migration 회귀
-// 테스트의 소유 위치다(IMPLEMENTATION_PLAN P0-3).
+// 테스트의 소유 위치다(docs/architecture.md).
 //
 // 규칙:
 // - fixture와 이 파일의 기대값은 출시 후 수정하지 않는다. 의미가 같은 값으로 복원돼야 한다.
@@ -10,7 +10,7 @@
 //   public v1 → 최신 변환(snapshot decoder 분기 또는 `UserDataMigrationPlan` stage)을 추가한다.
 // - 예외: 제품 결정으로 public v1 데이터의 의미를 의도적으로 바꾸는 변환(필드 폐기, 값 재해석
 //   등)만 기대값을 바꿀 수 있다. 이때 같은 변경에서 결정·이유·영향받는 필드를
-//   `IMPLEMENTATION_PLAN.md`에 기록하고, 바뀐 기대값 옆에 그 결정을 가리키는 주석을 남긴다.
+//   `docs/architecture.md`에 기록하고, 바뀐 기대값 옆에 그 결정을 가리키는 주석을 남긴다.
 //   fixture 파일 자체는 어떤 경우에도 수정하지 않는다.
 // - 새 공개 버전이 생기면 그 버전의 fixture와 회귀 테스트를 이 폴더에 함께 추가한다.
 
