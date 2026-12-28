@@ -383,7 +383,9 @@ private final class RejectingRefillRepository: PuzzleBankRepository {
         difficulty == .easy ? 9 : PuzzleBankEntry.targetActiveCount
     }
     func recentSkeletonIDs() throws -> [String] { [] }
-    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry] { [] }
+    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry] {
+        []
+    }
     func insert(_ entry: PuzzleBankEntry) throws { insertCallCount += 1 }
     func claim(skeletonID: String) throws -> Bool { false }
     func exists(skeletonID: String) throws -> Bool {

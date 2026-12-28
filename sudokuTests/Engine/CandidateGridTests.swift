@@ -4,6 +4,7 @@
 // CandidateGrid 비트마스크 후보 관리 테스트.
 
 import Testing
+
 @testable import sudoku
 
 struct CandidateGridTests {

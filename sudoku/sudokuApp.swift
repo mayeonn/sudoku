@@ -5,8 +5,8 @@
 //  Created by 김하연 on 8/19/26.
 //
 
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 @main
 struct sudokuApp: App {
@@ -15,7 +15,7 @@ struct sudokuApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MainTabView()
+            AppRootView()
                 .environment(appSession)
                 .environment(appSettings)
         }

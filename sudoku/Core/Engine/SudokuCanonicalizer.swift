@@ -52,7 +52,8 @@ nonisolated enum SudokuCanonicalizer {
                     for index in 0..<81 {
                         let row = index / 9
                         let column = index % 9
-                        let sourceIndex = transpose
+                        let sourceIndex =
+                            transpose
                             ? rowOrder[column] * 9 + columnOrder[row]
                             : rowOrder[row] * 9 + columnOrder[column]
                         let value = source[sourceIndex]
@@ -85,8 +86,9 @@ nonisolated enum SudokuCanonicalizer {
             }
         }
         guard let best else { return nil }
-        return Board(cells: best.map { byte in
-            byte == 0 ? Cell() : Cell(value: Int(byte), isGiven: true)
-        })
+        return Board(
+            cells: best.map { byte in
+                byte == 0 ? Cell() : Cell(value: Int(byte), isGiven: true)
+            })
     }
 }

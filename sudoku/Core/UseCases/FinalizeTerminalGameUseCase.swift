@@ -36,11 +36,13 @@ struct FinalizeTerminalGameUseCase {
 
         do {
             if terminalState.isCompleted, !terminalState.hasRecordedCompletion {
-                guard let record = CompletedGameRecord(
-                    state: terminalState,
-                    userID: userID,
-                    score: ScoreCalculator.score(for: terminalState)
-                ) else { return terminalState }
+                guard
+                    let record = CompletedGameRecord(
+                        state: terminalState,
+                        userID: userID,
+                        score: ScoreCalculator.score(for: terminalState)
+                    )
+                else { return terminalState }
                 try recordRepository.save(record)
                 terminalState.hasRecordedCompletion = true
             }

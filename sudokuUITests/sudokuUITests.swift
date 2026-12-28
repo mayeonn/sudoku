@@ -43,21 +43,20 @@ final class sudokuUITests: XCTestCase {
         let picker = try openRecordsDifficultyPicker(app)
 
         XCTAssertTrue(picker.buttons["records_difficulty_tab_0"].isSelected)
-        XCTAssertTrue(app.otherElements["records_difficulty_content_0"].waitForExistence(timeout: 10))
-        XCTAssertTrue(isOnScreen(app, "records_statistics_0"))
-        XCTAssertTrue(app.otherElements["weekly_records_empty_0"].exists)
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_0"))
+        XCTAssertTrue(app.descendants(matching: .any)["weekly_records_empty_0"].exists)
 
         picker.buttons["records_difficulty_tab_1"].tap()
         XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_1"]))
         XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_1"))
         XCTAssertFalse(isOnScreen(app, "records_statistics_0"))
-        XCTAssertTrue(app.otherElements["weekly_records_empty_1"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["weekly_records_empty_1"].exists)
 
         picker.buttons["records_difficulty_tab_2"].tap()
         XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_2"]))
         XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_2"))
         XCTAssertFalse(isOnScreen(app, "records_statistics_1"))
-        XCTAssertTrue(app.otherElements["weekly_records_empty_2"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["weekly_records_empty_2"].exists)
     }
 
     @MainActor
@@ -94,7 +93,10 @@ final class sudokuUITests: XCTestCase {
         recordsTab.tap()
 
         let picker = app.segmentedControls["records_difficulty_picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            picker.waitForExistence(timeout: 10),
+            "기록 난이도 picker를 찾지 못했다"
+        )
         return picker
     }
 

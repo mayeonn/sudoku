@@ -67,11 +67,12 @@ struct GameBoardViewState: Equatable {
         remainingCounts = Dictionary(
             uniqueKeysWithValues: (1...9).map { ($0, max(9 - (placed[$0] ?? 0), 0)) }
         )
-        completedNumbers = Set((1...9).filter { number in
-            (0..<81).filter { state.solutionBoard[$0] == number }.allSatisfy {
-                state.values[$0] == number
-            }
-        })
+        completedNumbers = Set(
+            (1...9).filter { number in
+                (0..<81).filter { state.solutionBoard[$0] == number }.allSatisfy {
+                    state.values[$0] == number
+                }
+            })
         let relatedIndices = Set(
             state.selectedIndices.flatMap { index in
                 Board.peers(row: index / 9, column: index % 9)
@@ -82,9 +83,10 @@ struct GameBoardViewState: Equatable {
             sameNumberIndices = Set((0..<81).filter { state.values[$0] == number })
             pencilMarkHighlight = PencilMarkHighlight(
                 number: number,
-                cellIndices: Set((0..<81).filter {
-                    state.values[$0] == nil && state.pencilMarks[$0].contains(number)
-                })
+                cellIndices: Set(
+                    (0..<81).filter {
+                        state.values[$0] == nil && state.pencilMarks[$0].contains(number)
+                    })
             )
         } else {
             sameNumberIndices = []

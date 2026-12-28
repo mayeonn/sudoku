@@ -5,6 +5,7 @@
 // REQUIREMENTS 02의 5개 전이를 모두 검증한다.
 
 import Testing
+
 @testable import sudoku
 
 struct FixedNumberModeTests {

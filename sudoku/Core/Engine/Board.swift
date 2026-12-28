@@ -53,8 +53,9 @@ nonisolated struct Board: Sendable, Equatable {
     /// row, column으로 flat index를 계산한다.
     /// - Precondition: row와 column은 각각 0~8 범위
     nonisolated static func index(row: Int, column: Int) -> Int {
-        precondition((0..<9).contains(row) && (0..<9).contains(column),
-                     "좌표 범위 초과: row=\(row), column=\(column)")
+        precondition(
+            (0..<9).contains(row) && (0..<9).contains(column),
+            "좌표 범위 초과: row=\(row), column=\(column)")
         return row * 9 + column
     }
 
@@ -76,7 +77,7 @@ nonisolated struct Board: Sendable, Equatable {
     /// 자기 자신은 포함하지 않는다.
     nonisolated static func peers(row: Int, column: Int) -> [Int] {
         var result: [Int] = []
-        result.reserveCapacity(20) // 행 8 + 열 8 + 박스(최대 4 추가) = 최대 20
+        result.reserveCapacity(20)  // 행 8 + 열 8 + 박스(최대 4 추가) = 최대 20
 
         let selfIndex = index(row: row, column: column)
 

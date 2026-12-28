@@ -22,7 +22,6 @@ struct DifficultyRecordsPage: View {
         .padding(.top, 20)
         .padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("records_difficulty_content_\(difficulty.rawValue)")
     }
 }
 

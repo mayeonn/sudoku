@@ -2,26 +2,65 @@ import SwiftData
 import SwiftUI
 
 struct MainTabView: View {
+    @State private var selectedTab = AppTab.home
+    private let puzzleFactory: PuzzleFactory?
+    private let bankSetupErrorMessage: String?
+    private let onRetryBankSetup: (() -> Void)?
+
+    init(
+        puzzleFactory: PuzzleFactory? = nil,
+        bankSetupErrorMessage: String? = nil,
+        onRetryBankSetup: (() -> Void)? = nil
+    ) {
+        self.puzzleFactory = puzzleFactory
+        self.bankSetupErrorMessage = bankSetupErrorMessage
+        self.onRetryBankSetup = onRetryBankSetup
+    }
+
     var body: some View {
-        TabView {
-            HomeView()
-                .tabItem { Label("홈", systemImage: "house") }
-            RecordsView()
-                .tabItem { Label("내 기록", systemImage: "chart.bar") }
+        TabView(selection: $selectedTab) {
+            Tab("홈", systemImage: "house", value: AppTab.home) {
+                NavigationStack {
+                    HomeView(
+                        puzzleFactory: puzzleFactory,
+                        bankSetupErrorMessage: bankSetupErrorMessage,
+                        onRetryBankSetup: onRetryBankSetup
+                    )
+                }
+            }
+
+            Tab("내 기록", systemImage: "chart.bar", value: AppTab.records) {
+                NavigationStack {
+                    RecordsView()
+                }
                 .accessibilityIdentifier("records_tab")
-            SettingsView()
-                .tabItem { Label("설정", systemImage: "gearshape") }
+            }
+
+            Tab("설정", systemImage: "gearshape", value: AppTab.settings) {
+                NavigationStack {
+                    SettingsView()
+                }
+            }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
         .tint(AppPalette.accent)
     }
 }
 
+private enum AppTab: Hashable {
+    case home
+    case records
+    case settings
+}
+
 #Preview("메인 탭") {
-    MainTabView()
-        .environment(AppSession())
-        .environment(AppSettings())
-        .modelContainer(
-            for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
-            inMemory: true
-        )
+    MainTabView(
+        puzzleFactory: { difficulty in AppPuzzleFixtures.make(difficulty: difficulty) }
+    )
+    .environment(AppSession())
+    .environment(AppSettings())
+    .modelContainer(
+        for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
+        inMemory: true
+    )
 }

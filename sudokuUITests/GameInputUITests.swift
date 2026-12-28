@@ -51,6 +51,22 @@ final class GameInputUITests: XCTestCase {
 
     // MARK: - 조회 헬퍼
 
+    /// 게임은 탭 계층과 독립된 앱 루트의 전체 화면으로 표시된다.
+    /// 게임 중에는 탭바와 상호작용할 수 없고, dismiss 뒤에는 기존 홈 탭이 그대로 드러난다.
+    func testGameIsPresentedOutsideTabsAndDismissRestoresHome() {
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable, "게임 중 탭바가 상호작용 가능하다")
+
+        let dismissButton = app.buttons["dismiss_game"]
+        XCTAssertTrue(dismissButton.waitForExistence(timeout: 5), "게임 닫기 버튼을 찾지 못했다")
+        dismissButton.tap()
+
+        XCTAssertTrue(
+            app.tabBars.buttons["홈"].waitForExistence(timeout: 5),
+            "dismiss 뒤 기존 홈 탭바가 복원되지 않았다"
+        )
+        XCTAssertTrue(app.buttons["start_game"].exists, "dismiss 뒤 홈 화면이 드러나지 않았다")
+    }
+
     private func numberButton(_ number: Int) -> XCUIElement {
         app.otherElements["number_\(number)"]
     }

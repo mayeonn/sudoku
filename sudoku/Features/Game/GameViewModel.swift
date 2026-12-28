@@ -10,12 +10,6 @@ import os
 @MainActor
 @Observable
 final class GameViewModel {
-    enum LoadState: Equatable {
-        case loading
-        case ready
-        case failed(String)
-    }
-
     struct RejectedPencilInput: Equatable {
         var indices: Set<Int> = []
         var tick: Int = 0
@@ -55,104 +49,40 @@ final class GameViewModel {
     /// 여기서 경고를 더하면 정상 입력이 거부된 것처럼 읽힌다.
     private(set) var hintUnavailableTick = 0
     /// 도메인 상태는 규칙·undo·영속화의 단일 원본이고 View가 직접 관찰하지 않는다.
-    /// 모든 변경은 아래 property observer가 presentation projection을 다시 만들며, 값이 실제로
-    /// 달라진 projection만 게시한다. 호출자가 갱신 범위를 수동으로 선택하는 경로는 없다.
-    @ObservationIgnored private(set) var state: GameState? {
+    @ObservationIgnored private(set) var state: GameState {
         didSet { synchronizePresentation() }
     }
     private(set) var boardViewState = GameBoardViewState.empty
     private(set) var headerViewState = GameHeaderViewState.empty
-    private(set) var loadState: LoadState = .loading {
-        didSet { synchronizePresentation() }
-    }
     private(set) var hintSession: HintSession? {
         didSet { synchronizePresentation() }
     }
     private(set) var isResolvingHint = false {
         didSet { synchronizePresentation() }
     }
-    /// **가장 최근에 시작된** 퍼즐 생성 detached worker. 취소된 뒤에는 nil이다.
-    ///
-    /// getter가 internal인 것은 `hintTask`와 같은 이유의 의도적 노출이다(6-3a 리뷰 반영) —
-    /// 테스트가 `await model.generationTask?.value`로 **실제 worker 완료**를 기다린 뒤에야
-    /// 단정하고 반환할 수 있게 한다. 이 프로퍼티가 없으면 테스트는 임의 sleep으로 "충분히
-    /// 기다렸다"고 가정해야 하는데, 그 가정은 느린 CI 환경에서 깨지거나(false negative) 실제
-    /// 경합을 놓칠 수 있다(worker가 아직 안 끝났는데 통과). setter는 계속 private로 남겨
-    /// 생산 코드 쓰기 경로는 startIfNeeded/cancelGenerationAndSave 두 곳으로 제한한다.
-    @ObservationIgnored private(set) var generationTask: Task<Void, Never>?
-    /// **가장 최근에 시작된** 힌트 해석 Task. 취소된 뒤에는 nil이다.
-    ///
-    /// 보관하는 이유(생산 코드 요구): 화면 이탈 시 취소해야 한다. 보관하지 않으면
-    /// 화면을 떠난 뒤 결과가 도착해 무료 힌트가 조용히 1개 소모된다.
-    ///
-    /// non-nil이 "해석 중"을 뜻하지는 **않는다**. 정상 완료 경로는 이 참조를 비우지 않으므로
-    /// 완료된 Task가 그대로 남는다(자기 자신을 nil로 만들면, 그 사이 새 요청이 시작된 경우
-    /// 새 Task의 참조를 지워 취소·대기 대상을 잃는다). 해석 중 여부는 `isResolvingHint`가
-    /// 단독으로 소유한다. 이 프로퍼티의 의미는 "마지막 요청"이며,
-    /// 테스트는 이 의미대로 (a) 완료 대기(`await hintTask?.value`)와
-    /// (b) 게이트에 막힌 재요청이 새 Task를 만들지 않았음(참조 미교체)을 관측한다.
-    /// getter가 internal인 것은 그 관측 지점을 위한 의도적 노출이다 —
-    /// resolver 클로저를 주입해 생산 코드 표면을 늘리는 대신 읽기 전용 접근 하나로 대체했다.
+    /// 가장 최근에 시작된 힌트 해석 Task. 화면 이탈 시 취소하기 위해 보관한다.
     @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
-    /// undo 스택은 GameState 전체가 아니라 되돌림 대상(BoardEdit)만 담는다.
-    /// 메모리 전용 프로퍼티이며 영속화(GameProgressRepository)는 GameStateSnapshot만 인코딩하므로
-    /// 이 타입 변경은 저장 포맷에 영향이 없다.
     @ObservationIgnored private var undoStack: [BoardEdit] = [] {
         didSet { synchronizePresentation() }
     }
     private var isNewDrag = false
-    private let requestedDifficulty: Difficulty
     private let progressRepository: any GameProgressRepository
     private let recordRepository: any GameRecordRepository
-    private let gameErrorMode: GameErrorMode
-    private let errorLimitEnabled: Bool
     private let userID: String?
-    /// 뱅크에서 판을 서브하는 비동기 계약(6-3b). `ServePuzzleUseCase.execute`가 SwiftData
-    /// MainActor 격리 경계를 await해야 하므로 동기 계약을 유지할 수 없다(설계 토론에서 확인 —
-    /// MainActor 격리 호출을 동기 클로저에서 안전하게 블로킹으로 기다리는 방법이 Swift에 없다).
-    ///
-    /// 이 클로저 타입 자체는 `@MainActor`로 격리하지 **않는다** — 6-3a가 `generationTask`를
-    /// worker 자체(=factory를 직접 실행하는 `Task.detached`)로 만든 것은 "factory 실행이
-    /// MainActor를 점유하지 않는다"는 불변식을 지키기 위해서였고, `GameViewModelCancellationTests`가
-    /// `Thread.isMainThread`를 직접 관측해 이를 고정한다. factory를 `@MainActor`로 선언하면
-    /// 호출 자체가 MainActor로 hop되어 그 불변식이 깨진다. 대신 SwiftData가 필요한 실제
-    /// 구현(`HomeView`의 뱅크 팩토리)이 MainActor 격리 coordinator를 `await`하는 순간만 hop하고,
-    /// 그 바깥의 factory 호출 자체는 여전히 off-main worker에서 시작된다.
-    private let puzzleFactory: @Sendable (Difficulty) async throws -> PlayablePuzzle
     private let clock: @Sendable () -> Date
 
     init(
-        requestedDifficulty: Difficulty = .easy,
-        restoredState: GameState? = nil,
+        initialState: GameState,
         progressRepository: any GameProgressRepository,
         recordRepository: any GameRecordRepository,
-        errorMode: AppSettings.ErrorMode = .immediate,
-        errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> PlayablePuzzle = { difficulty in
-            let generated = try PuzzleGenerator.generate(difficulty: difficulty)
-            return PlayablePuzzle(
-                puzzle: generated.puzzle,
-                solution: generated.solution,
-                difficulty: generated.difficulty,
-                requiresGuessing: generated.analysis.requiresGuessing,
-                skeletonID: generated.skeletonID
-            )
-        },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
-        self.requestedDifficulty = requestedDifficulty
+        state = Self.normalizedInitialState(initialState)
         self.progressRepository = progressRepository
         self.recordRepository = recordRepository
-        self.gameErrorMode = GameErrorMode.from(errorMode)
-        self.errorLimitEnabled = errorLimitEnabled
         self.userID = userID
-        self.puzzleFactory = puzzleFactory
         self.clock = clock
-        if let restoredState {
-            state = Self.normalizedRestoredState(restoredState)
-            loadState = .ready
-        }
         synchronizePresentation()
     }
 
@@ -197,122 +127,12 @@ final class GameViewModel {
 
     var renderStates: [CellRenderState] { boardViewState.renderStates }
 
-    func startIfNeeded() {
-        if state?.isCompleted == true {
-            recordCompletionIfNeeded()
-            return
-        }
-        if state?.isFailed == true {
-            deleteTerminalProgressIfNeeded()
-            return
-        }
-        guard state == nil, loadState == .loading, generationTask == nil else { return }
-        let requested = requestedDifficulty
-        let factory = puzzleFactory
-        let errorMode = gameErrorMode
-        let signposter = SudokuPerformanceSignposts.signposter
-        let signpostID = signposter.makeSignpostID()
-        let gameStartInterval = signposter.beginInterval(
-            "GameStart",
-            id: signpostID,
-            "difficulty=\(requested.rawValue)"
-        )
-        // generationTask는 wrapper가 아니라 factory를 직접 실행하는 detached worker 자체다
-        // (6-3a 패턴 유지). `Task.detached`이므로 MainActor 문맥을 상속하지 않는다 — factory
-        // 타입 자체가 MainActor 격리가 아니므로(위 선언부 주석 참조) 이 안에서 `await factory(...)`를
-        // 호출해도 MainActor를 점유하지 않는다. `GameViewModelCancellationTests`가
-        // `Thread.isMainThread`로 이 불변식을 직접 고정한다. `ServePuzzleUseCase`처럼 내부에
-        // SwiftData 접근이 필요한 구현은 MainActor 격리 메서드를 await하는 순간만 hop한다
-        // (HomeView의 뱅크 팩토리 참고). 바깥에서 이 Task를 취소하면 실행 중인
-        // factory 호출까지 그대로 취소 신호를 받는다(factory 구현이 Task.checkCancellation()을
-        // 관찰하는 경우). 게시는 완료 후 MainActor.run으로만 hop하고, 그 안에서 취소를 다시
-        // 확인해 "취소를 무시하는 factory가 반환해도 화면을 떠난 뒤 상태가 갱신되지 않는다"는
-        // 회귀 가드를 유지한다.
-        generationTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let outcome: Result<PlayablePuzzle, Error>
-            do {
-                outcome = .success(try await factory(requested))
-            } catch {
-                outcome = .failure(error)
-            }
-            let instrumentationResult = await MainActor.run { () -> String in
-                guard let self else { return "discarded" }
-                // post-await 취소 가드(회귀 방지): 어떤 factory 구현이 취소를 무시하고
-                // 정상 반환하거나 던져도, 이 시점에 Task가 이미 취소됐으면 아무 상태도
-                // 게시하지 않는다. generationTask 슬롯 정리도 취소 경로에서는 하지 않는다 —
-                // cancelGenerationAndSave가 이미 슬롯을 nil로 만들었고, 여기서 다시 손대면
-                // 취소 직후 시작된 다음 generation의 슬롯을 지울 위험이 있다.
-                guard !Task.isCancelled else { return "cancelled" }
-                switch outcome {
-                case .success(let result):
-                    self.state = GameState(
-                        generatedPuzzle: result,
-                        requestedDifficulty: requested,
-                        mistakeLimit: self.errorLimitEnabled ? 3 : nil,
-                        errorMode: errorMode
-                    )
-                    self.loadState = .ready
-                    self.saveProgress()
-                    self.generationTask = nil
-                    return "ready"
-                case .failure(is CancellationError):
-                    self.generationTask = nil
-                    return "cancelled"
-                case .failure(is PuzzleBankUnavailableError):
-                    self.loadState = .failed("잠시 후 다시 시도해 주세요. 새 퍼즐을 준비하고 있습니다.")
-                    self.generationTask = nil
-                    return "unavailable"
-                case .failure:
-                    self.loadState = .failed("퍼즐을 생성하지 못했습니다.")
-                    self.generationTask = nil
-                    return "failed"
-                }
-            }
-            signposter.endInterval(
-                "GameStart",
-                gameStartInterval,
-                "result=\(instrumentationResult, privacy: .public)"
-            )
-        }
-    }
-
-    func cancelGenerationAndSave() {
-        // generationTask는 이제 factory를 직접 실행하는 detached worker 자체이므로(6-3a),
-        // 이 cancel() 호출이 실제로 실행 중인 factory 호출에 취소 신호를 전달한다(이전 이중
-        // Task 래퍼 구조에서는 바깥 취소가 안쪽 Task.detached로 전파되지 않는 결함이 있었다).
-        generationTask?.cancel()
-        generationTask = nil
-        // 화면을 떠나면 힌트 해석도 버린다. 취소된 Task의 결과가 도착해도
-        // finishHintResolution이 Task.isCancelled 가드에서 즉시 빠져나가므로 소모되지 않는다.
-        // generationTask와 같은 관례로 참조까지 비운다(취소는 Task 자체에 남으므로 가드는
-        // 그대로 동작한다). 비우는 근거는 "취소한 뒤에는 기다릴 요청이 없다"는 것뿐이다 —
-        // hintTask가 non-nil이라고 해서 해석 중이라는 뜻은 아니다(아래 프로퍼티 주석 참조).
-        // hintTask는 generationTask와 같은 패턴으로(6-3a) HintEngine.resolve를 직접 실행하는
-        // detached task 자체이므로, 이 cancel()이 실행 중인 resolve 호출에 취소 신호를 그대로
-        // 전달한다.
+    func handleDisappear() {
         hintTask?.cancel()
         hintTask = nil
         isResolvingHint = false
-        // **열려 있는 시트는 여기서 닫지 않는다** (라운드 3 리뷰 반영).
-        //
-        // 이전 구현은 여기서 dismissHint()를 호출했다. 근거는 "화면을 떠나면 세션도 끝난다"와
-        // "저장물이 '세션 없는 노란 강조'를 담지 않는다"였는데, 그 이득보다 실패 비용이 크다.
-        //
-        // - 이 함수의 호출 지점은 GameView의 `.onDisappear` 하나다. SwiftUI가 시트 표시나
-        //   일시적 teardown(탭 전환, 취소된 back 제스처 등)에서 presenter에게 onDisappear를
-        //   전달하는 조합이 있으면, 시트가 뜨는 즉시 세션이 비워져 바인딩이 false가 되고
-        //   힌트 기능은 사용자 눈에 100% 무동작(무료 힌트만 소모)이 된다. 단위 테스트는
-        //   dismissHint()를 직접 호출하므로 이 실패를 하나도 잡지 못한다.
-        // - 반대로 세션을 남겨 두는 쪽에는 대응하는 손실이 없다. hintSession은 메모리 전용이고
-        //   ViewModel은 GameView의 @State이므로 화면이 실제로 사라지면 세션도 함께 사라진다.
-        //   일시적 teardown이었다면 복귀 시 이미 소모한 힌트의 설명을 그대로 다시 보여준다.
-        // - "저장물에 세션 없는 강조가 남는다"는 조건은 백그라운드 전이
-        //   (.onChange(of: scenePhase) → pauseTimerAndSave())에 **이미** 있다. 즉 이 경로를
-        //   닫아도 불변식이 성립하지 않으므로, 유일한 실질 보증은 복원 시점의
-        //   normalizedRestoredState이고 그 정규화는 전용 테스트
-        //   (restoredStateNormalizationClearsDanglingHintHighlight)로 고정돼 있다.
-        //
-        // 해석 Task 취소와 저장은 화면 이탈의 본래 책임이므로 그대로 남긴다.
+        // 열려 있는 힌트 세션은 유지한다. SwiftUI의 일시적 onDisappear가 시트를 닫거나
+        // 이미 소모한 힌트를 무효화하지 않게 하고, 실제 화면 종료 시에는 ViewModel과 함께 사라진다.
         pauseTimerAndSave()
     }
 
@@ -327,7 +147,8 @@ final class GameViewModel {
                 interval
             )
         }
-        guard isUsableIndex(index), canAcceptInteraction, var state else { return }
+        guard isUsableIndex(index), canAcceptInteraction else { return }
+        var state = state
         // 선택만 바뀌는 일반 탭은 undo 대상이 아니므로 81칸 BoardEdit을 만들지 않는다.
         // 고정 입력은 같은 제스처에서 보드가 바뀔 수 있어 선택 변경 전 edit이 필요하다.
         let preActionEdit = state.fixedMode.fixedNumber.map { _ in BoardEdit(state: state) }
@@ -366,7 +187,8 @@ final class GameViewModel {
     }
 
     func handleDragSelect(index: Int) {
-        guard isUsableIndex(index), canAcceptInteraction, var state else { return }
+        guard isUsableIndex(index), canAcceptInteraction else { return }
+        var state = state
         let preActionEdit = state.fixedMode.fixedNumber.map { _ in BoardEdit(state: state) }
         let action: GameInputGeometry.SelectionAction = isNewDrag ? .dragBegin : .dragMove
         isNewDrag = false
@@ -405,7 +227,8 @@ final class GameViewModel {
                 interval
             )
         }
-        guard isUsableNumber(number), canAcceptInteraction, var state else { return }
+        guard isUsableNumber(number), canAcceptInteraction else { return }
+        var state = state
         // 선택이 없으면 숫자 강조/고정 모드 전이뿐이고 undo 항목이 생기지 않는다.
         // 실제 입력 직전에만 이전 보드 상태를 복사한다.
         let preActionEdit = state.selectedIndices.isEmpty ? nil : BoardEdit(state: state)
@@ -445,7 +268,8 @@ final class GameViewModel {
                 interval
             )
         }
-        guard isUsableNumber(number), canAcceptInteraction, var state else { return }
+        guard isUsableNumber(number), canAcceptInteraction else { return }
+        var state = state
         state.fixedMode = state.fixedMode.afterLongPress(number: number)
         state.highlightedNumber = number
         state.selectedIndices = []
@@ -464,13 +288,14 @@ final class GameViewModel {
 
     /// BoardEdit을 현재 상태에 덮어써 되돌린다. 입력 경로에는 `state` 전체 교체가 없다.
     private func rollBack(to edit: BoardEdit) {
-        guard var state else { return }
+        var state = state
         edit.apply(to: &state)
         self.state = state
     }
 
     func handleErase() {
-        guard canAcceptInteraction, var state else { return }
+        guard canAcceptInteraction else { return }
+        var state = state
         let targets = state.selectedIndices.filter {
             !state.isGiven[$0] && (state.values[$0] != nil || !state.pencilMarks[$0].isEmpty)
         }
@@ -486,7 +311,8 @@ final class GameViewModel {
     }
 
     func handleTogglePencil() {
-        guard canAcceptInteraction, var state else { return }
+        guard canAcceptInteraction else { return }
+        var state = state
         state.inputMode = state.inputMode.toggled()
         self.state = state
         stageProgress()
@@ -501,15 +327,9 @@ final class GameViewModel {
     /// 힌트 요청. 솔버는 nonisolated 동기 API이므로 Solver.swift의 규약대로 Task.detached로 감싼다.
     /// 연속 탭은 `isResolvingHint`(해석 중)와 `hintSession != nil`(시트 열림)이 함께 막는다.
     ///
-    /// `hintTask`는 기존 `Task<Void, Never>` 관측 계약(`await model.hintTask?.value`)을
-    /// 유지한다. generationTask와 같은 패턴으로(6-3a) wrapper와 별도 compute handle을 두지
-    /// 않고, `HintEngine.resolve`를 직접 실행하는 detached task 자체를 보관한다. 바깥에서
-    /// cancel()을 호출하면 실행 중인 resolve 호출이 그 신호를 그대로 받는다(resolve 내부의
-    /// Task.checkCancellation()이 관찰한다). `HintEngine.resolve`가 throwing이므로(6-3a)
-    /// CancellationError를 포함한 실패는 `finishHintResolution`에 전달하지 않는다
-    /// (post-await 취소 가드와 동치인 조기 반환).
+    /// `hintTask`는 `HintEngine.resolve`를 직접 실행하는 worker handle이며 화면 이탈 시 취소한다.
     func requestHint() {
-        guard canRequestHint, let state else { return }
+        guard canRequestHint else { return }
         isResolvingHint = true
         // 해석 시점의 보드를 값으로 캡처한다. 결과가 돌아왔을 때 보드가 달라졌으면 폐기한다.
         let values = state.values
@@ -522,18 +342,11 @@ final class GameViewModel {
             } catch {
                 outcome = .failure(error)
             }
-            await MainActor.run {
-                guard let self else { return }
-                switch outcome {
-                case .success(let resolution):
-                    self.finishHintResolution(resolution, requestedValues: values)
-                case .failure:
-                    // CancellationError(또는 재전파된 다른 취소)는 결과를 게시하지 않는다.
-                    // finishHintResolution의 Task.isCancelled 가드와 동치이지만, 실패를
-                    // 세분화하지 않고 여기서 조기에 막아 취소 외의 오류도 조용히 폐기한다
-                    // (힌트 실패를 사용자 오류로 노출하지 않는다는 기존 계약).
-                    break
-                }
+            switch outcome {
+            case .success(let resolution):
+                await self?.finishHintResolution(resolution, requestedValues: values)
+            case .failure:
+                break
             }
         }
     }
@@ -542,7 +355,7 @@ final class GameViewModel {
     func dismissHint() {
         guard hintSession != nil else { return }
         hintSession = nil
-        state?.hintHighlight = .empty
+        state.hintHighlight = .empty
         stageProgress()
     }
 
@@ -567,7 +380,7 @@ final class GameViewModel {
     /// 후보 제거 기법은 플레이어가 적어둔 메모에서 지울 것이 있을 때만 적용할 수 있다.
     /// pencilMarks에 의존하는 파생값이므로 중간 표시 타입을 만들지 않고 계산 프로퍼티로 둔다.
     var canApplyHint: Bool {
-        guard let session = hintSession, let state, isPlayable else { return false }
+        guard let session = hintSession, isPlayable else { return false }
         switch session.resolution {
         case .logical(let step):
             if step.isPlacement { return true }
@@ -611,17 +424,18 @@ final class GameViewModel {
     /// 해석 결과를 세션으로 승격한다. **힌트 소모는 이 함수의 마지막 단계에서만 일어난다.**
     ///
     /// 폐기(미소모) 조건:
-    /// - Task 취소: 화면 이탈·새 퍼즐 생성(`cancelGenerationAndSave`).
+    /// - Task 취소: 화면 이탈·새 퍼즐 생성(`handleDisappear`).
     /// - 세션이 이미 있음: 중복 결과.
     /// - 판이 끝남(완료·실패) 또는 아직 준비 안 됨.
     /// - 요청 시점 보드와 현재 보드가 다름: 해석 중 플레이어 입력·undo가 있었다.
     /// - `unavailable`: 공개할 빈 칸조차 없어 보여줄 것이 없다.
     private func finishHintResolution(_ resolution: HintResolution, requestedValues: [Int?]) {
-        // 취소된 요청은 isResolvingHint를 건드리지 않는다. 취소 지점(cancelGenerationAndSave)이
+        // 취소된 요청은 isResolvingHint를 건드리지 않는다. 취소 지점(handleDisappear)이
         // 이미 false로 내렸고, 그 뒤 새로 시작된 요청의 플래그를 여기서 지우면 안 된다.
         guard !Task.isCancelled else { return }
         isResolvingHint = false
-        guard var state, isPlayable, hintSession == nil else { return }
+        guard isPlayable, hintSession == nil else { return }
+        var state = state
         // 해석 중 보드가 바뀌면(플레이어 입력·undo) 결과를 폐기하고 힌트를 소모하지 않는다.
         guard state.values == requestedValues else { return }
         // 공개할 빈 칸조차 없으면 보여줄 것이 없으므로 소모하지 않는다.
@@ -667,8 +481,7 @@ final class GameViewModel {
 
     /// - Returns: 메모에서 한 개라도 실제로 지워졌는지.
     private func applyHintEliminations(_ eliminations: [HintElimination]) -> Bool {
-        guard let current = state else { return false }
-        var updated = current
+        var updated = state
         var didChange = false
         for elimination in eliminations {
             for value in elimination.values where updated.pencilMarks[elimination.index].contains(value) {
@@ -688,7 +501,8 @@ final class GameViewModel {
     }
 
     func tick() {
-        guard var state, !state.isCompleted, !state.isFailed, loadState == .ready else { return }
+        guard !state.isCompleted, !state.isFailed else { return }
+        var state = state
         state.elapsedSeconds += 1
         self.state = state
         if state.elapsedSeconds.isMultiple(of: 10) {
@@ -697,16 +511,12 @@ final class GameViewModel {
     }
 
     func pauseTimerAndSave() {
-        guard state != nil else { return }
         saveProgress()
     }
 
-    /// 판이 살아 있는지(로드 완료 + 미완료 + 미실패).
-    /// 힌트 시트 표시 여부는 보지 않으므로, 시트가 열린 상태에서만 쓰는 판정
-    /// (canApplyHint, finishHintResolution)이 이 값을 쓴다.
+    /// 판이 완료·실패하지 않았는지.
     private var isPlayable: Bool {
-        guard loadState == .ready, let state else { return false }
-        return !state.isCompleted && !state.isFailed
+        !state.isCompleted && !state.isFailed
     }
 
     /// 그리드·숫자패드·툴바 입력을 받을 수 있는지.
@@ -723,8 +533,7 @@ final class GameViewModel {
     }
 
     private var canRequestHint: Bool {
-        guard let state else { return false }
-        return canAcceptInteraction && !isResolvingHint && state.remainingFreeHints > 0
+        canAcceptInteraction && !isResolvingHint && state.remainingFreeHints > 0
     }
 
     /// 한 번의 값/후보 입력.
@@ -742,7 +551,8 @@ final class GameViewModel {
         mode: InputMode? = nil,
         startingFrom preparedState: GameState? = nil
     ) -> InputResult {
-        guard var state = preparedState ?? self.state, !state.isCompleted, !state.isFailed else {
+        var state = preparedState ?? self.state
+        guard !state.isCompleted, !state.isFailed else {
             return .ignored
         }
         let targets = indices.filter { isUsableIndex($0) && !state.isGiven[$0] }
@@ -791,7 +601,7 @@ final class GameViewModel {
                 removePencilMark(number, fromPeersOf: index, in: &state)
                 if state.errorMode == .immediate, state.solutionBoard[index] != number, oldValue != number {
                     state.mistakeCount += 1
-                    if errorLimitEnabled, let limit = state.mistakeLimit, state.mistakeCount >= limit {
+                    if let limit = state.mistakeLimit, state.mistakeCount >= limit {
                         state.mistakeCount = limit
                         state.isFailed = true
                         break
@@ -870,12 +680,11 @@ final class GameViewModel {
             undoStack.append(edit)
             return
         }
-        guard let state, !state.isCompleted, !state.isFailed else { return }
+        guard !state.isCompleted, !state.isFailed else { return }
         undoStack.append(BoardEdit(state: state))
     }
 
     private func persistAfterMutation() {
-        guard let state else { return }
         if state.isCompleted {
             recordCompletionIfNeeded()
         } else if state.isFailed {
@@ -890,12 +699,12 @@ final class GameViewModel {
     /// 충분히 눌렀는데도 Tap으로 오인될 수 있다. 명시적 디스크 flush는 scene 전환·화면 이탈과
     /// 최초/종료 저장 경계에서만 수행하며, 그 사이에는 ModelContext autosave가 보조한다.
     private func stageProgress() {
-        guard let state, !state.isCompleted, !state.isFailed else { return }
+        guard !state.isCompleted, !state.isFailed else { return }
         try? progressRepository.stageProgress(state)
     }
 
     private func saveProgress() {
-        guard let state, !state.isCompleted, !state.isFailed else { return }
+        guard !state.isCompleted, !state.isFailed else { return }
         try? progressRepository.saveProgress(state)
     }
 
@@ -910,7 +719,7 @@ final class GameViewModel {
     /// 게임 화면과 홈 복구 경로가 같은 완료 기록 정책을 사용한다.
     /// 점수 계산·기록 플래그·삭제 실패 재시도 순서는 UseCase가 단독으로 소유한다.
     private func finalizeTerminalGameIfNeeded() {
-        guard let state, state.isCompleted || state.isFailed else { return }
+        guard state.isCompleted || state.isFailed else { return }
         self.state = FinalizeTerminalGameUseCase(
             progressRepository: progressRepository,
             recordRepository: recordRepository
@@ -936,17 +745,12 @@ final class GameViewModel {
             boardViewState = board
         }
 
-        let header: GameHeaderViewState
-        if let state {
-            header = GameHeaderViewState(
-                mistakeCount: state.mistakeCount,
-                mistakeLimit: state.mistakeLimit,
-                elapsedTimeText: ElapsedTimeFormatter.string(seconds: state.elapsedSeconds),
-                score: ScoreCalculator.score(for: state)
-            )
-        } else {
-            header = .empty
-        }
+        let header = GameHeaderViewState(
+            mistakeCount: state.mistakeCount,
+            mistakeLimit: state.mistakeLimit,
+            elapsedTimeText: ElapsedTimeFormatter.string(seconds: state.elapsedSeconds),
+            score: ScoreCalculator.score(for: state)
+        )
         if header != headerViewState {
             headerViewState = header
         }
@@ -960,8 +764,8 @@ final class GameViewModel {
         (1...9).contains(number)
     }
 
-    private static func normalizedRestoredState(_ restoredState: GameState) -> GameState {
-        var normalized = restoredState
+    private static func normalizedInitialState(_ initialState: GameState) -> GameState {
+        var normalized = initialState
         // 힌트 강조는 열려 있는 시트 세션에 딸린 표시 상태다. 세션 없이 복원되면
         // 닫을 수 없는 강조가 남으므로 비운다(hintsUsed는 유지 → 소모는 되돌아가지 않는다).
         //

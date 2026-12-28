@@ -38,7 +38,8 @@ enum GameInputGeometry {
         guard gridSize > 0 else { return nil }
         // 반열린 구간 [0, gridSize) 밖이면 nil. 경계값(gridSize)도 밖으로 처리.
         guard point.x >= 0, point.x < gridSize,
-              point.y >= 0, point.y < gridSize else {
+            point.y >= 0, point.y < gridSize
+        else {
             return nil
         }
 

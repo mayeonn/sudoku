@@ -13,34 +13,17 @@ struct GameView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     init(
-        requestedDifficulty: Difficulty = .easy,
-        restoredState: GameState? = nil,
+        initialState: GameState,
         progressRepository: any GameProgressRepository,
         recordRepository: any GameRecordRepository,
-        errorMode: AppSettings.ErrorMode = .immediate,
-        errorLimitEnabled: Bool = true,
-        userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> PlayablePuzzle = { difficulty in
-            let generated = try PuzzleGenerator.generate(difficulty: difficulty)
-            return PlayablePuzzle(
-                puzzle: generated.puzzle,
-                solution: generated.solution,
-                difficulty: generated.difficulty,
-                requiresGuessing: generated.analysis.requiresGuessing,
-                skeletonID: generated.skeletonID
-            )
-        }
+        userID: String? = nil
     ) {
         _viewModel = State(
             initialValue: GameViewModel(
-                requestedDifficulty: requestedDifficulty,
-                restoredState: restoredState,
+                initialState: initialState,
                 progressRepository: progressRepository,
                 recordRepository: recordRepository,
-                errorMode: errorMode,
-                errorLimitEnabled: errorLimitEnabled,
-                userID: userID,
-                puzzleFactory: puzzleFactory
+                userID: userID
             )
         )
     }
@@ -62,21 +45,10 @@ struct GameView: View {
         return GeometryReader { proxy in
             let isLandscape = proxy.size.width > proxy.size.height
             Group {
-                switch viewModel.loadState {
-                case .loading:
-                    ProgressView("퍼즐 생성 중")
-                case .failed(let message):
-                    ContentUnavailableView(
-                        "게임을 시작할 수 없습니다",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(message)
-                    )
-                case .ready:
-                    if isLandscape {
-                        landscapeLayout
-                    } else {
-                        portraitLayout
-                    }
+                if isLandscape {
+                    landscapeLayout
+                } else {
+                    portraitLayout
                 }
             }
             // 정렬을 힌트 세션에 따라 바꾸지 않는다. 두 레이아웃 모두 `Spacer`로 세로를
@@ -86,7 +58,6 @@ struct GameView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(AppPalette.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.warning, trigger: viewModel.rejectedPencilInput.tick) { _, _ in
             settings.hapticEnabled
         }
@@ -122,8 +93,7 @@ struct GameView: View {
             .presentationDetents([.height(280)])
             .presentationDragIndicator(.visible)
         }
-        .onAppear { viewModel.startIfNeeded() }
-        .onDisappear { viewModel.cancelGenerationAndSave() }
+        .onDisappear { viewModel.handleDisappear() }
         .onReceive(timer) { _ in
             guard scenePhase == .active else { return }
             viewModel.tick()
@@ -267,52 +237,52 @@ private struct GameHeaderSection: View {
 }
 
 #if DEBUG
-#Preview("게임") {
-    let repository = GamePreviewRepository()
-    GameView(
-        restoredState: .preview,
-        progressRepository: repository,
-        recordRepository: repository
-    )
-        .environment(AppSettings())
-}
-
-@MainActor
-private final class GamePreviewRepository: GameProgressRepository, GameRecordRepository {
-    func loadProgresses() throws -> RestoredGameProgresses {
-        RestoredGameProgresses(active: nil, terminal: [])
-    }
-
-    func saveProgress(_ state: GameState) throws {}
-    func deleteProgress(attemptID: String) throws {}
-    func save(_ record: CompletedGameRecord) throws {}
-    func fetchAll() throws -> [CompletedGameRecord] { [] }
-}
-
-private extension GameState {
-    static var preview: GameState {
-        let solution = (0..<81).map { index in
-            let row = index / 9
-            let column = index % 9
-            return ((row * 3 + row / 3 + column) % 9) + 1
-        }
-        let emptyIndices: Set<Int> = [4, 10, 25, 39, 40, 41, 42, 70]
-        let puzzle = solution.enumerated().map { index, value in
-            emptyIndices.contains(index) ? nil : value
-        }
-
-        return GameState(
-            attemptID: "preview-attempt",
-            puzzleID: "preview-puzzle",
-            requestedDifficulty: .normal,
-            difficulty: .normal,
-            puzzleBoard: puzzle,
-            solutionBoard: solution,
-            selectedIndices: [40],
-            highlightedNumber: solution[40],
-            elapsedSeconds: 83,
-            requiresGuessing: false
+    #Preview("게임") {
+        let repository = GamePreviewRepository()
+        GameView(
+            initialState: .preview,
+            progressRepository: repository,
+            recordRepository: repository
         )
+        .environment(AppSettings())
     }
-}
+
+    @MainActor
+    private final class GamePreviewRepository: GameProgressRepository, GameRecordRepository {
+        func loadProgresses() throws -> RestoredGameProgresses {
+            RestoredGameProgresses(active: nil, terminal: [])
+        }
+
+        func saveProgress(_ state: GameState) throws {}
+        func deleteProgress(attemptID: String) throws {}
+        func save(_ record: CompletedGameRecord) throws {}
+        func fetchAll() throws -> [CompletedGameRecord] { [] }
+    }
+
+    private extension GameState {
+        static var preview: GameState {
+            let solution = (0..<81).map { index in
+                let row = index / 9
+                let column = index % 9
+                return ((row * 3 + row / 3 + column) % 9) + 1
+            }
+            let emptyIndices: Set<Int> = [4, 10, 25, 39, 40, 41, 42, 70]
+            let puzzle = solution.enumerated().map { index, value in
+                emptyIndices.contains(index) ? nil : value
+            }
+
+            return GameState(
+                attemptID: "preview-attempt",
+                puzzleID: "preview-puzzle",
+                requestedDifficulty: .normal,
+                difficulty: .normal,
+                puzzleBoard: puzzle,
+                solutionBoard: solution,
+                selectedIndices: [40],
+                highlightedNumber: solution[40],
+                elapsedSeconds: 83,
+                requiresGuessing: false
+            )
+        }
+    }
 #endif

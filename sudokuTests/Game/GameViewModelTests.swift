@@ -11,33 +11,34 @@ import Testing
 struct GameViewModelTests {
     @Test func givenCellDoesNotChange() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 0)
         model.handleNumberTap(number: 9)
 
-        #expect(model.state?.values[0] == 1)
-        #expect(model.state?.mistakeCount == 0)
+        #expect(model.state.values[0] == 1)
+        #expect(model.state.mistakeCount == 0)
     }
 
     @Test func normalInputRemovesPeerPencilMarks() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2, 3])
         state.pencilMarks[3] = [3]
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
 
-        #expect(model.state?.values[2] == 3)
-        #expect(model.state?.pencilMarks[3].contains(3) == false)
+        #expect(model.state.values[2] == 3)
+        #expect(model.state.pencilMarks[3].contains(3) == false)
         #expect(repo.savedStates.count == 1)
     }
 
     @Test func gameplayMutationStagesProgressAndLifecycleBoundaryFlushes() {
         let repo = FakeGameProgressRepository()
         let model = GameViewModel(
-            restoredState: Self.state(emptyIndices: [2, 3]),
+            initialState: Self.state(emptyIndices: [2, 3]),
             progressRepository: repo,
             recordRepository: repo
         )
@@ -57,7 +58,7 @@ struct GameViewModelTests {
     @Test func timerRefreshesOnlyHeaderObservationBoundary() {
         let repo = FakeGameProgressRepository()
         let model = GameViewModel(
-            restoredState: Self.state(emptyIndices: [2, 3]),
+            initialState: Self.state(emptyIndices: [2, 3]),
             progressRepository: repo,
             recordRepository: repo
         )
@@ -69,13 +70,13 @@ struct GameViewModelTests {
         #expect(model.boardViewState == boardViewState)
         #expect(model.headerViewState != headerViewState)
         #expect(model.headerViewState.elapsedTimeText == "00:01")
-        #expect(model.state?.elapsedSeconds == 1)
+        #expect(model.state.elapsedSeconds == 1)
     }
 
     @Test func selectionWithoutFixedInputDoesNotCreateUndoEntry() {
         let repo = FakeGameProgressRepository()
         let model = GameViewModel(
-            restoredState: Self.state(emptyIndices: [2, 3]),
+            initialState: Self.state(emptyIndices: [2, 3]),
             progressRepository: repo,
             recordRepository: repo
         )
@@ -85,21 +86,22 @@ struct GameViewModelTests {
         model.handleDragSelect(index: 3)
 
         #expect(!model.canUndo)
-        #expect(model.state?.selectedIndices == [3])
+        #expect(model.state.selectedIndices == [3])
     }
 
     @Test func pencilInputDoesNotCreateMistake() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: Set(0..<81)), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: Set(0..<81)), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleTogglePencil()
         model.handleNumberTap(number: 9)
 
-        #expect(model.state?.values[2] == nil)
-        #expect(model.state?.pencilMarks[2] == [9])
-        #expect(model.state?.mistakeCount == 0)
-        #expect(model.state?.errorIndices.isEmpty == true)
+        #expect(model.state.values[2] == nil)
+        #expect(model.state.pencilMarks[2] == [9])
+        #expect(model.state.mistakeCount == 0)
+        #expect(model.state.errorIndices.isEmpty == true)
     }
 
     @Test func highlightedNumberSeparatesPlacedValuesFromMatchingPencilMarks() {
@@ -108,7 +110,7 @@ struct GameViewModelTests {
         state.highlightedNumber = 2
         state.pencilMarks[2] = [2, 5]
         let model = GameViewModel(
-            restoredState: state,
+            initialState: state,
             progressRepository: repo,
             recordRepository: repo
         )
@@ -125,15 +127,15 @@ struct GameViewModelTests {
         let number = state.values[peer]!
         state.inputMode = .pencil
         state.selectedIndices = [0]
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleNumberTap(number: number)
         // The board, undo stack, and saves stay untouched by a rejected pencil tap, but the
         // highlight transition (a mode change, not a value input) persists — mirroring the
         // fixed-mode dismissal fix in handleNumberTap.
-        #expect(model.state?.values == state.values)
-        #expect(model.state?.pencilMarks == state.pencilMarks)
-        #expect(model.state?.highlightedNumber == number)
+        #expect(model.state.values == state.values)
+        #expect(model.state.pencilMarks == state.pencilMarks)
+        #expect(model.state.highlightedNumber == number)
         #expect(model.rejectedPencilInput.indices == [0])
         #expect(model.rejectedPencilInput.tick == 1)
         #expect(!model.canUndo)
@@ -143,17 +145,18 @@ struct GameViewModelTests {
         #expect(model.rejectedPencilInput.tick == 2)
         model.handleUndo()
         #expect(model.rejectedPencilInput.tick == 2)
-        #expect(model.state?.values == state.values)
-        #expect(model.state?.pencilMarks == state.pencilMarks)
+        #expect(model.state.values == state.values)
+        #expect(model.state.pencilMarks == state.pencilMarks)
     }
 
     @Test(arguments: [AppSettings.ErrorMode.immediate, .manual], [false, true])
     func wrongPlacedValueBlocksUntilErasedOrReplaced(mode: AppSettings.ErrorMode, replace: Bool) {
         let repo = FakeGameProgressRepository()
+        var state = Self.state(emptyIndices: Set(0..<81))
+        state.errorMode = GameErrorMode.from(mode)
         let model = GameViewModel(
-            restoredState: Self.state(emptyIndices: Set(0..<81)),
-            progressRepository: repo, recordRepository: repo,
-            errorMode: mode
+            initialState: state,
+            progressRepository: repo, recordRepository: repo
         )
         model.handleTap(index: 4)
         model.handleNumberTap(number: 9)  // The solution here is 5.
@@ -163,8 +166,8 @@ struct GameViewModelTests {
         let saves = repo.savedStates.count
 
         model.handleNumberTap(number: 9)
-        #expect(model.state?.values == before?.values)
-        #expect(model.state?.pencilMarks == before?.pencilMarks)
+        #expect(model.state.values == before.values)
+        #expect(model.state.pencilMarks == before.pencilMarks)
         #expect(repo.savedStates.count == saves)
         #expect(model.rejectedPencilInput.indices == [0])
 
@@ -189,7 +192,7 @@ struct GameViewModelTests {
         state.inputMode = .pencil
         state.selectedIndices = [0, 1, 80]
         state.pencilMarks[1] = [9]
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
         let before = model.state
 
         model.handleNumberTap(number: 9)
@@ -200,14 +203,14 @@ struct GameViewModelTests {
         #expect(model.rejectedPencilInput.indices == [0])
         #expect(model.rejectedPencilInput.tick == 1)
         #expect(model.mistakeCount == 0)
-        #expect(model.state?.errorIndices == before?.errorIndices)
+        #expect(model.state.errorIndices == before.errorIndices)
         #expect(repo.savedStates.count == 1)
         model.handleUndo()
         #expect(model.state == before)
         #expect(!model.canUndo)
         #expect(model.rejectedPencilInput.tick == 1)
 
-        let restored = GameViewModel(restoredState: model.state, progressRepository: repo, recordRepository: repo)
+        let restored = GameViewModel(initialState: model.state, progressRepository: repo, recordRepository: repo)
         #expect(restored.rejectedPencilInput.tick == 0)
         #expect(restored.rejectedPencilInput.indices.isEmpty)
     }
@@ -220,7 +223,7 @@ struct GameViewModelTests {
         state.selectedIndices = [0, 1]
         state.fixedMode = .active(number: 2)
         state.highlightedNumber = 2
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
         let original = model.state
         model.handleNumberTap(number: 2)
         let before = model.state
@@ -228,15 +231,15 @@ struct GameViewModelTests {
 
         model.handleNumberTap(number: 9)
         // Board/pencil state and undo/save are untouched by a fully rejected number tap...
-        #expect(model.state?.values == before?.values)
-        #expect(model.state?.pencilMarks == before?.pencilMarks)
-        #expect(model.state?.selectedIndices == before?.selectedIndices)
+        #expect(model.state.values == before.values)
+        #expect(model.state.pencilMarks == before.pencilMarks)
+        #expect(model.state.selectedIndices == before.selectedIndices)
         #expect(repo.savedStates.count == saves)
         #expect(model.canUndo)
         // ...but the mode transition (fixed-mode deactivation + highlight) is NOT rolled back,
         // so tapping a number to dismiss fixed mode keeps working even when all cells are blocked.
-        #expect(model.state?.highlightedNumber == 9)
-        #expect(model.state?.fixedMode == .inactive)
+        #expect(model.state.highlightedNumber == 9)
+        #expect(model.state.fixedMode == .inactive)
         #expect(model.rejectedPencilInput.indices == [0, 1])
         model.handleUndo()
         #expect(model.state == original)
@@ -252,18 +255,18 @@ struct GameViewModelTests {
         state.selectedIndices = [0, 1]
         state.fixedMode = .active(number: 9)
         state.highlightedNumber = 9
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         // Cells 0 and 1 are row peers of cell 4 (value 9), so candidate 9 is fully blocked.
         model.handleNumberTap(number: 9)
 
         // Regression guard for the "same-number tap silently fails to dismiss fixed mode when
         // blocked" edge case: fixed mode must deactivate regardless of the rejected value input.
-        #expect(model.state?.fixedMode == .inactive)
+        #expect(model.state.fixedMode == .inactive)
         #expect(model.rejectedPencilInput.indices == [0, 1])
         #expect(model.rejectedPencilInput.tick == 1)
-        #expect(model.state?.pencilMarks[0].isEmpty == true)
-        #expect(model.state?.pencilMarks[1].isEmpty == true)
+        #expect(model.state.pencilMarks[0].isEmpty == true)
+        #expect(model.state.pencilMarks[1].isEmpty == true)
         #expect(!model.canUndo)
     }
 
@@ -273,7 +276,7 @@ struct GameViewModelTests {
         var state = Self.state(emptyIndices: Set(0..<81))
         state.values[4] = 9
         state.inputMode = .pencil
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
         model.handleNumberLongPress(number: 9)
         let before = model.state
         let saves = repo.savedStates.count
@@ -295,7 +298,7 @@ struct GameViewModelTests {
             model.handleTap(index: 80)
         }
         #expect(model.pencilMarks[80] == [9])
-        #expect(model.state?.selectedIndices == [80])
+        #expect(model.state.selectedIndices == [80])
         #expect(model.rejectedPencilInput.tick == 1)
         #expect(repo.savedStates.count == saves + 1)
         model.handleUndo()
@@ -311,7 +314,7 @@ struct GameViewModelTests {
         state.pencilMarks[0] = [9]
         state.selectedIndices = [0]
         state.inputMode = .pencil
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         #expect(model.rejectedPencilInput.tick == 0)
         model.handleNumberTap(number: 9)
@@ -331,7 +334,7 @@ struct GameViewModelTests {
         var state = Self.state(emptyIndices: Set(0..<81))
         state.inputMode = .pencil
         state.selectedIndices = [0, 1]  // Same row, peers of each other.
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleNumberTap(number: 9)
 
@@ -343,34 +346,36 @@ struct GameViewModelTests {
 
     @Test func wrongInputIncrementsOnlyWhenCellNewlyBecomesWrong() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
         model.handleNumberTap(number: 4)
 
-        #expect(model.state?.mistakeCount == 1)
-        #expect(model.state?.errorIndices == [2])
+        #expect(model.state.mistakeCount == 1)
+        #expect(model.state.errorIndices == [2])
     }
 
     @Test func changingWrongValueToDifferentWrongValueIncrementsMistake() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
         model.handleNumberTap(number: 5)
 
-        #expect(model.state?.values[2] == 5)
-        #expect(model.state?.mistakeCount == 2)
-        #expect(model.state?.errorIndices == [2])
+        #expect(model.state.values[2] == 5)
+        #expect(model.state.mistakeCount == 2)
+        #expect(model.state.errorIndices == [2])
     }
 
     @Test func mistakeLimitFailsGameAndBlocksFurtherInput() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2, 3])
         state.mistakeLimit = 2
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -379,9 +384,9 @@ struct GameViewModelTests {
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
 
-        #expect(model.state?.mistakeCount == 2)
-        #expect(model.state?.isFailed == true)
-        #expect(model.state?.values[2] == 4)
+        #expect(model.state.mistakeCount == 2)
+        #expect(model.state.isFailed == true)
+        #expect(model.state.values[2] == 4)
         #expect(repo.deletedPuzzleIDs == ["fixture"])
     }
 
@@ -391,14 +396,14 @@ struct GameViewModelTests {
         state.selectedIndices = [2, 3, 4]
         state.mistakeLimit = 3
         state.mistakeCount = 2
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleNumberTap(number: 9)
 
-        let changedCount = [2, 3, 4].filter { model.state?.values[$0] == 9 }.count
+        let changedCount = [2, 3, 4].filter { model.state.values[$0] == 9 }.count
         #expect(changedCount == 1)
-        #expect(model.state?.mistakeCount == 3)
-        #expect(model.state?.isFailed == true)
+        #expect(model.state.mistakeCount == 3)
+        #expect(model.state.isFailed == true)
         #expect(repo.deletedPuzzleIDs == ["fixture"])
     }
 
@@ -413,13 +418,13 @@ struct GameViewModelTests {
         }
         state.fixedMode = .active(number: 2)
         state.highlightedNumber = 2
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: target)
 
-        #expect(model.state?.values[target] == 2)
-        #expect(model.state?.fixedMode == .active(number: 3))
-        #expect(model.state?.highlightedNumber == 3)
+        #expect(model.state.values[target] == 2)
+        #expect(model.state.fixedMode == .active(number: 3))
+        #expect(model.state.highlightedNumber == 3)
     }
 
     @Test func fixedModeWrapsFromNineToOneWhenCompleted() {
@@ -432,13 +437,13 @@ struct GameViewModelTests {
             state.values[index] = 9
         }
         state.fixedMode = .active(number: 9)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: target)
 
-        #expect(model.state?.values[target] == 9)
-        #expect(model.state?.fixedMode == .active(number: 1))
-        #expect(model.state?.highlightedNumber == 1)
+        #expect(model.state.values[target] == 9)
+        #expect(model.state.fixedMode == .active(number: 1))
+        #expect(model.state.highlightedNumber == 1)
     }
 
     @Test func fixedModeSkipsAlreadyCompletedNumbers() {
@@ -451,13 +456,13 @@ struct GameViewModelTests {
             state.values[index] = 3
         }
         state.fixedMode = .active(number: 3)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: target)
 
-        #expect(model.state?.values[target] == 3)
-        #expect(model.state?.fixedMode == .active(number: 5))
-        #expect(model.state?.highlightedNumber == 5)
+        #expect(model.state.values[target] == 3)
+        #expect(model.state.fixedMode == .active(number: 5))
+        #expect(model.state.highlightedNumber == 5)
     }
 
     /// 오답 때문에 표시 개수가 0이 되어도 고정 모드는 넘어가지 않고,
@@ -476,7 +481,7 @@ struct GameViewModelTests {
             state.values[index] = 2
         }
         state.fixedMode = .active(number: 2)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: wrongTwoIndex)
 
@@ -484,11 +489,11 @@ struct GameViewModelTests {
         #expect(model.remainingCounts[2] == 0)
         // 그러나 정답 칸이 남아 있으므로 완성이 아니고, 입력이 계속 가능해야 한다.
         #expect(model.completedNumbers.contains(2) == false)
-        #expect(model.state?.values[missingCorrectTwo] == nil)
-        #expect(model.state?.values[wrongTwoIndex] == 2)
-        #expect(model.state?.errorIndices == [wrongTwoIndex])
-        #expect(model.state?.fixedMode == .active(number: 2))
-        #expect(model.state?.highlightedNumber == 2)
+        #expect(model.state.values[missingCorrectTwo] == nil)
+        #expect(model.state.values[wrongTwoIndex] == 2)
+        #expect(model.state.errorIndices == [wrongTwoIndex])
+        #expect(model.state.fixedMode == .active(number: 2))
+        #expect(model.state.highlightedNumber == 2)
 
         // 남은 정답 칸을 채우면 그때 완성된다.
         model.handleTap(index: missingCorrectTwo)
@@ -512,7 +517,7 @@ struct GameViewModelTests {
         for index in wrongCells {
             state.values[index] = 5
         }
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         // 놓인 개수는 10개다.
         #expect(model.values.filter { $0 == 5 }.count == 10)
@@ -523,7 +528,7 @@ struct GameViewModelTests {
         model.handleTap(index: lastCorrect)
         model.handleNumberTap(number: 5)
 
-        #expect(model.state?.values[lastCorrect] == 5)
+        #expect(model.state.values[lastCorrect] == 5)
         #expect(model.values.filter { $0 == 5 }.count == 11)
         // 이제 정답 칸이 다 찼으므로 완성이다.
         #expect(model.completedNumbers.contains(5))
@@ -542,7 +547,7 @@ struct GameViewModelTests {
         for index in twoIndices.dropFirst() {
             state.values[index] = 2
         }
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: target)
         model.handleNumberTap(number: 2)
@@ -552,7 +557,7 @@ struct GameViewModelTests {
         // 방금 채운 정답 칸을 지운다(탭으로 선택이 그 칸에 남아 있다).
         model.handleErase()
 
-        #expect(model.state?.values[target] == nil)
+        #expect(model.state.values[target] == nil)
         #expect(model.completedNumbers.contains(2) == false)
         #expect(model.remainingCounts[2] == 1)
     }
@@ -561,7 +566,7 @@ struct GameViewModelTests {
     @Test func completedNumbersExcludesOnlyNumbersWithEmptyCorrectCells() {
         let repo = FakeGameProgressRepository()
         let state = Self.state(emptyIndices: [2, 3])
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         let incomplete = Set([state.solutionBoard[2], state.solutionBoard[3]])
         for number in 1...9 {
@@ -585,15 +590,15 @@ struct GameViewModelTests {
         }
         state.fixedMode = .active(number: 2)
         state.highlightedNumber = 2
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: target)
 
         // 전환은 기존 동작 그대로.
-        #expect(model.state?.fixedMode == .active(number: 3))
-        #expect(model.state?.highlightedNumber == 3)
+        #expect(model.state.fixedMode == .active(number: 3))
+        #expect(model.state.highlightedNumber == 3)
         // 선택 포커스는 비워진다 → 마지막 입력 칸이 .selected로 남지 않는다.
-        #expect(model.state?.selectedIndices.isEmpty == true)
+        #expect(model.state.selectedIndices.isEmpty == true)
         #expect(model.renderStates[target] != .selected)
         #expect(repo.savedStates.last?.selectedIndices.isEmpty == true)
     }
@@ -610,55 +615,56 @@ struct GameViewModelTests {
             state.values[index] = 2
         }
         state.fixedMode = .active(number: 2)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: target)
 
-        #expect(model.state?.values[target] == 2)
-        #expect(model.state?.fixedMode == .active(number: 2))
-        #expect(model.state?.selectedIndices == [target])
+        #expect(model.state.values[target] == 2)
+        #expect(model.state.fixedMode == .active(number: 2))
+        #expect(model.state.selectedIndices == [target])
     }
 
     @Test func undoRestoresValuesPencilsAndErrors() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2, 3])
         state.pencilMarks[3] = [4]
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
         model.handleUndo()
 
-        #expect(model.state?.values[2] == nil)
-        #expect(model.state?.pencilMarks[3] == [4])
+        #expect(model.state.values[2] == nil)
+        #expect(model.state.pencilMarks[3] == [4])
         // undo는 보드를 되돌리지만 판 단위 누적값은 되돌리지 않는다. 이전 구현은 undo 스냅샷이
         // mistakeCount 증가보다 먼저 쌓여 오답 수가 0으로 돌아갔고, 그 결과 오답 제한을
         // undo로 무한히 우회할 수 있었다. 이 테스트가 그 우회를 고정하고 있었으므로 값을 고쳤다.
-        #expect(model.state?.mistakeCount == 1)
-        #expect(model.state?.errorIndices.isEmpty == true)
+        #expect(model.state.mistakeCount == 1)
+        #expect(model.state.errorIndices.isEmpty == true)
     }
 
     @Test func undoDoesNotRollBackMistakeCountOrLetPlayerBypassMistakeLimit() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2, 3, 4])
         state.mistakeLimit = 2
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)  // 오답 1
         model.handleUndo()
-        #expect(model.state?.mistakeCount == 1)
-        #expect(model.state?.values[2] == nil)
+        #expect(model.state.mistakeCount == 1)
+        #expect(model.state.values[2] == nil)
 
         model.handleTap(index: 3)
         model.handleNumberTap(number: 5)  // 오답 2 → 제한 도달
-        #expect(model.state?.mistakeCount == 2)
-        #expect(model.state?.isFailed == true)
+        #expect(model.state.mistakeCount == 2)
+        #expect(model.state.isFailed == true)
     }
 
     @Test func undoDoesNotRollBackElapsedTime() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2, 3]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2, 3]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
@@ -666,7 +672,7 @@ struct GameViewModelTests {
         model.tick()
         model.handleUndo()
 
-        #expect(model.state?.elapsedSeconds == 2)
+        #expect(model.state.elapsedSeconds == 2)
     }
 
     @Test func boardEditRestoresOnlyReversibleFields() {
@@ -713,15 +719,15 @@ struct GameViewModelTests {
         state.selectedIndices = [2]
         state.highlightedNumber = 4
         state.fixedMode = .active(number: 4)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleNumberTap(number: 3)
         model.handleUndo()
 
-        #expect(model.state?.values[2] == nil)
-        #expect(model.state?.selectedIndices == [2])
-        #expect(model.state?.highlightedNumber == 4)
-        #expect(model.state?.fixedMode == .active(number: 4))
+        #expect(model.state.values[2] == nil)
+        #expect(model.state.selectedIndices == [2])
+        #expect(model.state.highlightedNumber == 4)
+        #expect(model.state.fixedMode == .active(number: 4))
     }
 
     @Test func undoAfterFixedModeCellTapRestoresPreActionSelection() {
@@ -730,15 +736,15 @@ struct GameViewModelTests {
         state.selectedIndices = [3]
         state.highlightedNumber = 3
         state.fixedMode = .active(number: 3)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleUndo()
 
-        #expect(model.state?.values[2] == nil)
-        #expect(model.state?.selectedIndices == [3])
-        #expect(model.state?.highlightedNumber == 3)
-        #expect(model.state?.fixedMode == .active(number: 3))
+        #expect(model.state.values[2] == nil)
+        #expect(model.state.selectedIndices == [3])
+        #expect(model.state.highlightedNumber == 3)
+        #expect(model.state.fixedMode == .active(number: 3))
     }
 
     @Test func undoAfterFixedModeDragRestoresPreActionSelection() {
@@ -747,29 +753,30 @@ struct GameViewModelTests {
         state.selectedIndices = [4]
         state.highlightedNumber = 3
         state.fixedMode = .active(number: 3)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleDragBegin()
         model.handleDragSelect(index: 2)
         model.handleUndo()
 
-        #expect(model.state?.values[2] == nil)
-        #expect(model.state?.selectedIndices == [4])
-        #expect(model.state?.highlightedNumber == 3)
-        #expect(model.state?.fixedMode == .active(number: 3))
+        #expect(model.state.values[2] == nil)
+        #expect(model.state.selectedIndices == [4])
+        #expect(model.state.highlightedNumber == 3)
+        #expect(model.state.fixedMode == .active(number: 3))
     }
 
     @Test func eraseClearsValueAndError() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 4)
         model.handleErase()
 
-        #expect(model.state?.values[2] == nil)
-        #expect(model.state?.errorIndices.isEmpty == true)
-        #expect(model.state?.mistakeCount == 1)
+        #expect(model.state.values[2] == nil)
+        #expect(model.state.errorIndices.isEmpty == true)
+        #expect(model.state.mistakeCount == 1)
     }
 
     @Test func failedGameIgnoresGameplayInteractions() {
@@ -779,7 +786,7 @@ struct GameViewModelTests {
         state.highlightedNumber = 3
         state.fixedMode = .active(number: 3)
         state.isFailed = true
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 3)
         model.handleDragBegin()
@@ -798,12 +805,12 @@ struct GameViewModelTests {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2])
         state.elapsedSeconds = 600
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: state.solutionBoard[2])
 
-        #expect(model.state?.isCompleted == true)
+        #expect(model.state.isCompleted == true)
         let recorded = repo.recordedStates.last
         #expect(repo.recordedScores.count == 1)
         // 기록된 점수가 그 시점 상태에서 파생된 값과 일치한다(0이 아니다).
@@ -821,7 +828,7 @@ struct GameViewModelTests {
             state.mistakeCount = mistakes
             state.mistakeLimit = nil  // 오답 수를 직접 세팅하므로 제한으로 실패하지 않게 둔다
             let model = GameViewModel(
-                restoredState: state, progressRepository: repo, recordRepository: repo, errorLimitEnabled: false)
+                initialState: state, progressRepository: repo, recordRepository: repo)
             model.handleTap(index: 2)
             model.handleNumberTap(number: state.solutionBoard[2])
             return repo.recordedScores.last ?? -1
@@ -832,13 +839,14 @@ struct GameViewModelTests {
 
     @Test func completionDeletesProgressAndRecordsGameOnce() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
         model.handleUndo()
 
-        #expect(model.state?.isCompleted == true)
+        #expect(model.state.isCompleted == true)
         #expect(repo.deletedPuzzleIDs == ["fixture"])
         #expect(repo.recordedStates.count == 1)
     }
@@ -851,15 +859,13 @@ struct GameViewModelTests {
         state.mistakeLimit = 3
 
         let model = GameViewModel(
-            restoredState: state,
-            progressRepository: repo, recordRepository: repo,
-            errorMode: .manual,
-            errorLimitEnabled: false
+            initialState: state,
+            progressRepository: repo, recordRepository: repo
         )
 
-        #expect(model.state?.errorMode == .immediate)
-        #expect(model.state?.errorIndices == [2])
-        #expect(model.state?.mistakeLimit == 3)
+        #expect(model.state.errorMode == .immediate)
+        #expect(model.state.errorIndices == [2])
+        #expect(model.state.mistakeLimit == 3)
     }
 
     @Test func restoredStateRecalculatesImmediateErrors() {
@@ -870,14 +876,12 @@ struct GameViewModelTests {
         state.mistakeLimit = nil
 
         let model = GameViewModel(
-            restoredState: state,
-            progressRepository: repo, recordRepository: repo,
-            errorMode: .immediate,
-            errorLimitEnabled: true
+            initialState: state,
+            progressRepository: repo, recordRepository: repo
         )
 
-        #expect(model.state?.errorIndices == [2])
-        #expect(model.state?.mistakeLimit == nil)
+        #expect(model.state.errorIndices == [2])
+        #expect(model.state.mistakeLimit == nil)
     }
 
     @Test func restoredStateWithDisabledMistakeLimitStaysUnlimited() {
@@ -889,23 +893,21 @@ struct GameViewModelTests {
         state.mistakeCount = 4
 
         let model = GameViewModel(
-            restoredState: state,
-            progressRepository: repo, recordRepository: repo,
-            errorMode: .immediate,
-            errorLimitEnabled: true
+            initialState: state,
+            progressRepository: repo, recordRepository: repo
         )
-        model.startIfNeeded()
 
-        #expect(model.state?.mistakeCount == 4)
-        #expect(model.state?.mistakeLimit == nil)
-        #expect(model.state?.isFailed == false)
-        #expect(model.state?.errorIndices == [2])
+        #expect(model.state.mistakeCount == 4)
+        #expect(model.state.mistakeLimit == nil)
+        #expect(model.state.isFailed == false)
+        #expect(model.state.errorIndices == [2])
         #expect(repo.deletedPuzzleIDs.isEmpty)
     }
 
     @Test func modeChangesAreSaved() {
         let repo = FakeGameProgressRepository()
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTogglePencil()
         model.handleNumberLongPress(number: 7)
@@ -920,25 +922,26 @@ struct GameViewModelTests {
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [2]
         state.highlightedNumber = 3
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
 
         model.handleNumberLongPress(number: 7)
 
-        #expect(model.state?.selectedIndices.isEmpty == true)
-        #expect(model.state?.fixedMode == .active(number: 7))
-        #expect(model.state?.highlightedNumber == 7)
+        #expect(model.state.selectedIndices.isEmpty == true)
+        #expect(model.state.fixedMode == .active(number: 7))
+        #expect(model.state.highlightedNumber == 7)
         #expect(repo.savedStates.last?.selectedIndices.isEmpty == true)
     }
 
     @Test func completionRecordFailureKeepsProgressRetryable() {
         let repo = FakeGameProgressRepository()
         repo.recordCompletionError = TestRepositoryError.forced
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
 
-        #expect(model.state?.isCompleted == true)
+        #expect(model.state.isCompleted == true)
         #expect(repo.deletedPuzzleIDs.isEmpty)
         #expect(repo.savedStates.last?.isCompleted == true)
         #expect(repo.savedStates.last?.hasRecordedCompletion == false)
@@ -974,53 +977,11 @@ struct GameViewModelTests {
         #expect(repo.deletedPuzzleIDs == [restoredState.attemptID])
     }
 
-    @Test func restoredCompletedProgressRetriesRecordThenDeletes() {
-        let repo = FakeGameProgressRepository()
-        var state = Self.state(emptyIndices: [2])
-        state.values[2] = 3
-        state.isCompleted = true
-        state.completedAt = Date(timeIntervalSince1970: 1_000)
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
-
-        model.startIfNeeded()
-
-        #expect(repo.recordedStates.count == 1)
-        #expect(repo.deletedPuzzleIDs == ["fixture"])
-        #expect(model.state?.hasRecordedCompletion == true)
-    }
-
-    @Test func completedProgressWithRecordedCompletionOnlyRetriesDelete() {
-        let repo = FakeGameProgressRepository()
-        var state = Self.state(emptyIndices: [2])
-        state.values[2] = 3
-        state.isCompleted = true
-        state.completedAt = Date(timeIntervalSince1970: 1_000)
-        state.hasRecordedCompletion = true
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
-
-        model.startIfNeeded()
-
-        #expect(repo.recordedStates.isEmpty)
-        #expect(repo.deletedPuzzleIDs == ["fixture"])
-    }
-
-    @Test func restoredFailedProgressRetriesDeleteWithoutRecordingCompletion() {
-        let repo = FakeGameProgressRepository()
-        var state = Self.state(emptyIndices: [2])
-        state.isFailed = true
-        let model = GameViewModel(restoredState: state, progressRepository: repo, recordRepository: repo)
-
-        model.startIfNeeded()
-
-        #expect(repo.deletedPuzzleIDs == ["fixture"])
-        #expect(repo.recordedStates.isEmpty)
-        #expect(repo.savedStates.last?.isFailed == true)
-    }
-
     @Test func deleteFailureKeepsRecordedTerminalProgressForCleanupRetry() {
         let repo = FakeGameProgressRepository()
         repo.deleteProgressError = TestRepositoryError.forced
-        let model = GameViewModel(restoredState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(
+            initialState: Self.state(emptyIndices: [2]), progressRepository: repo, recordRepository: repo)
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
@@ -1101,41 +1062,6 @@ struct GameViewModelTests {
         #expect(repo.savedStates.isEmpty)
         #expect(repo.recordedStates.isEmpty)
         #expect(repo.deletedPuzzleIDs.isEmpty)
-    }
-
-    @Test func cancelGenerationSkipsGeneratedProgress() async throws {
-        let repo = FakeGameProgressRepository()
-        let factoryStarted = AsyncSemaphore()
-        let releaseFactory = AsyncSemaphore()
-        let factoryPuzzleBoard = Self.state(emptyIndices: [2]).puzzleBoard.map { Cell(value: $0, isGiven: $0 != nil) }
-        let factorySolutionBoard = Self.solvedValues().map { Cell(value: $0) }
-        let model = GameViewModel(
-            restoredState: nil,
-            progressRepository: repo, recordRepository: repo,
-            puzzleFactory: { difficulty in
-                factoryStarted.signal()
-                // MainActor 문맥을 상속하는 일반 Task에서 직접 await하므로(6-3b), 여기서
-                // 동기 블로킹 wait()를 쓰면 MainActor 자체가 멈춰 아래 cancelGenerationAndSave()와
-                // releaseFactory.signal() 호출도 실행되지 못하고 교착한다. 비차단 waitAsync()로
-                // MainActor를 점유하지 않고 신호를 기다린다.
-                try await releaseFactory.waitAsync()
-                return PlayablePuzzle(
-                    puzzle: Board(cells: factoryPuzzleBoard),
-                    solution: Board(cells: factorySolutionBoard),
-                    difficulty: difficulty,
-                    requiresGuessing: false
-                )
-            }
-        )
-
-        model.startIfNeeded()
-        try await factoryStarted.waitAsync()
-        model.cancelGenerationAndSave()
-        releaseFactory.signal()
-        try await Task.sleep(nanoseconds: 50_000_000)
-
-        #expect(model.state == nil)
-        #expect(repo.savedStates.isEmpty)
     }
 
     @Test func snapshotRejectsInvalidStoredValues() {
@@ -1236,7 +1162,7 @@ struct GameViewModelTests {
         let repo = FakeGameProgressRepository()
         let completedAt = Date(timeIntervalSince1970: 12_345)
         let model = GameViewModel(
-            restoredState: Self.state(emptyIndices: [2]),
+            initialState: Self.state(emptyIndices: [2]),
             progressRepository: repo,
             recordRepository: repo,
             clock: { completedAt }
@@ -1244,9 +1170,8 @@ struct GameViewModelTests {
 
         model.handleTap(index: 2)
         model.handleNumberTap(number: 3)
-        model.startIfNeeded()
 
-        #expect(model.state?.completedAt == completedAt)
+        #expect(model.state.completedAt == completedAt)
         #expect(repo.recordedStates.first?.completedAt == completedAt)
     }
 
