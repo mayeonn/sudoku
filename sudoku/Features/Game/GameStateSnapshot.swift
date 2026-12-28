@@ -6,7 +6,7 @@
 
 import Foundation
 
-struct GameStateSnapshot: Codable, Equatable {
+nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
     static let currentVersion = 5
 
     var version: Int
@@ -36,7 +36,7 @@ struct GameStateSnapshot: Codable, Equatable {
     var completedAt: Date?
     var hasRecordedCompletion: Bool
 
-    init(state: GameState) {
+    @MainActor init(state: GameState) {
         version = Self.currentVersion
         attemptID = state.attemptID
         puzzleID = state.puzzleID
@@ -65,11 +65,11 @@ struct GameStateSnapshot: Codable, Equatable {
         hasRecordedCompletion = state.hasRecordedCompletion
     }
 
-    static func restoreState(from data: Data) throws -> GameState? {
+    @MainActor static func restoreState(from data: Data) throws -> GameState? {
         try JSONDecoder().decode(GameStateSnapshot.self, from: data).restoreState()
     }
 
-    func restoreState() -> GameState? {
+    @MainActor func restoreState() -> GameState? {
         guard
             version == Self.currentVersion,
             let requested = Difficulty(rawValue: requestedDifficultyRaw),

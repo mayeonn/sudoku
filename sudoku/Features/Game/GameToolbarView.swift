@@ -107,9 +107,20 @@ struct GameToolbarView: View {
             .frame(maxWidth: .infinity)
             .foregroundStyle(isActive ? Color.accentColor : Color.primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GameToolbarPressStyle())
         // UI 테스트용 식별자.
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// `.plain`이 제거하던 버튼 외형은 유지하면서 touch-down 피드백만 명시한다.
+/// 실제 action은 시스템 Button 계약대로 release에서 한 번 실행된다.
+private struct GameToolbarPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 

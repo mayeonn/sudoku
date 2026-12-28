@@ -202,12 +202,7 @@ struct GameView: View {
     }
 
     private var headerSection: some View {
-        GameHeaderView(
-            score: viewModel.score,
-            mistakeCount: viewModel.mistakeCount,
-            mistakeLimit: viewModel.mistakeLimit,
-            elapsedTimeText: viewModel.elapsedTimeText
-        )
+        GameHeaderSection(viewModel: viewModel)
     }
 
     private var gridSection: some View {
@@ -250,6 +245,22 @@ struct GameView: View {
             )
         }
         .padding(.vertical, 8)
+    }
+}
+
+/// 타이머가 갱신될 때 이 작은 View만 다시 평가되게 하는 Observation 경계.
+/// GameView.body가 `headerViewState` 계산값을 직접 읽으면 그 의존성이 부모에 등록되어
+/// 1초마다 그리드·숫자패드까지 다시 조립된다.
+private struct GameHeaderSection: View {
+    let viewModel: GameViewModel
+
+    var body: some View {
+        GameHeaderView(
+            score: viewModel.score,
+            mistakeCount: viewModel.mistakeCount,
+            mistakeLimit: viewModel.mistakeLimit,
+            elapsedTimeText: viewModel.elapsedTimeText
+        )
     }
 }
 

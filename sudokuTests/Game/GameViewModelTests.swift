@@ -34,6 +34,60 @@ struct GameViewModelTests {
         #expect(repo.savedStates.count == 1)
     }
 
+    @Test func gameplayMutationStagesProgressAndLifecycleBoundaryFlushes() {
+        let repo = FakeGameProgressRepository()
+        let model = GameViewModel(
+            restoredState: Self.state(emptyIndices: [2, 3]),
+            progressRepository: repo,
+            recordRepository: repo
+        )
+
+        model.handleTap(index: 2)
+        model.handleNumberTap(number: 3)
+
+        #expect(repo.stageProgressCallCount == 1)
+        #expect(repo.saveProgressCallCount == 0)
+
+        model.pauseTimerAndSave()
+
+        #expect(repo.stageProgressCallCount == 1)
+        #expect(repo.saveProgressCallCount == 1)
+    }
+
+    @Test func timerRefreshesOnlyHeaderObservationBoundary() {
+        let repo = FakeGameProgressRepository()
+        let model = GameViewModel(
+            restoredState: Self.state(emptyIndices: [2, 3]),
+            progressRepository: repo,
+            recordRepository: repo
+        )
+        let boardViewState = model.boardViewState
+        let headerViewState = model.headerViewState
+
+        model.tick()
+
+        #expect(model.boardViewState == boardViewState)
+        #expect(model.headerViewState != headerViewState)
+        #expect(model.headerViewState.elapsedTimeText == "00:01")
+        #expect(model.state?.elapsedSeconds == 1)
+    }
+
+    @Test func selectionWithoutFixedInputDoesNotCreateUndoEntry() {
+        let repo = FakeGameProgressRepository()
+        let model = GameViewModel(
+            restoredState: Self.state(emptyIndices: [2, 3]),
+            progressRepository: repo,
+            recordRepository: repo
+        )
+
+        model.handleTap(index: 2)
+        model.handleDragBegin()
+        model.handleDragSelect(index: 3)
+
+        #expect(!model.canUndo)
+        #expect(model.state?.selectedIndices == [3])
+    }
+
     @Test func pencilInputDoesNotCreateMistake() {
         let repo = FakeGameProgressRepository()
         let model = GameViewModel(restoredState: Self.state(emptyIndices: Set(0..<81)), progressRepository: repo, recordRepository: repo)
@@ -1303,6 +1357,8 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
     var saveProgressError: Error?
     var recordCompletionError: Error?
     var deleteProgressError: Error?
+    private(set) var stageProgressCallCount = 0
+    private(set) var saveProgressCallCount = 0
 
     func loadProgresses() throws -> RestoredGameProgresses {
         RestoredGameProgresses(
@@ -1315,7 +1371,16 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
         savedStates.last
     }
 
+    func stageProgress(_ state: GameState) throws {
+        stageProgressCallCount += 1
+        if let saveProgressError {
+            throw saveProgressError
+        }
+        savedStates.append(state)
+    }
+
     func saveProgress(_ state: GameState) throws {
+        saveProgressCallCount += 1
         if let saveProgressError {
             throw saveProgressError
         }

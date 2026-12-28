@@ -64,7 +64,7 @@ struct PuzzleBankTests {
         let repository = TrackingServeRepository(
             entries: (0..<10).map { makeEntry(id: "s-\($0)") }
         )
-        let useCase = ServePuzzleUseCase(repository: repository, rng: { ZeroRNG() })
+        let useCase = ServePuzzleUseCase(repository: repository, rng: { DeterministicRNG() })
         var servedIDs: [String] = []
 
         for _ in 0..<50 {
@@ -117,7 +117,7 @@ struct PuzzleBankTests {
     @Test func claimStorageFailureIsPropagatedAndNeverReturnsPuzzle() {
         let repository = FailingClaimRepository(candidate: makeEntry(id: "candidate"))
         do {
-            _ = try ServePuzzleUseCase(repository: repository, rng: { ZeroRNG() })
+            _ = try ServePuzzleUseCase(repository: repository, rng: { DeterministicRNG() })
                 .execute(difficulty: .easy)
             Issue.record("claim 저장 실패는 temporarilyUnavailable로 숨기면 안 된다")
         } catch {
@@ -146,6 +146,29 @@ struct PuzzleBankTests {
         #expect(record.errorMode == .manual)
         #expect(record.mistakeLimit == nil)
         #expect(record.scoreFormulaVersion == .v1)
+    }
+
+    @Test func stagingProgressCoalescesBeforeUpdatingContextAndExplicitFlushIsImmediate() async throws {
+        let container = try makeContainer()
+        let repository = SwiftDataGameProgressRepository(
+            context: container.mainContext,
+            stagingDelayNanoseconds: 0
+        )
+        var state = makeState(attemptID: "staged")
+
+        try repository.stageProgress(state)
+        state.elapsedSeconds = 2
+        try repository.stageProgress(state)
+
+        await repository.waitForPendingStage()
+
+        #expect(container.mainContext.hasChanges)
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleProgress>()) == 1)
+        #expect(try repository.loadProgresses().active?.elapsedSeconds == 2)
+
+        try repository.saveProgress(state)
+
+        #expect(!container.mainContext.hasChanges)
     }
 
     @Test func replacingActiveProgressKeepsTerminalRowsAndRemovesEveryOlderActiveRow() throws {
@@ -205,7 +228,10 @@ struct PuzzleBankTests {
                 )
             }
         }
-        return PuzzleBankBundleDocument(schemaVersion: 1, entries: entries)
+        return PuzzleBankBundleDocument(
+            schemaVersion: PuzzleBankBundleDocument.currentSchemaVersion,
+            entries: entries
+        )
     }
 
     private func makeEntry(id: String, useCount: Int = 0) -> PuzzleBankEntry {
@@ -259,8 +285,14 @@ struct PuzzleBankTests {
     }
 }
 
-private struct ZeroRNG: RandomNumberGenerator {
-    mutating func next() -> UInt64 { 0 }
+private struct DeterministicRNG: RandomNumberGenerator {
+    private var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+
+    mutating func next() -> UInt64 {
+        // A constant source can leave Swift's bounded-random rejection sampling in an infinite loop.
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state
+    }
 }
 
 private enum PuzzleBankTestError: Error {

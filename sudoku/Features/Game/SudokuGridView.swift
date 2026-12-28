@@ -11,10 +11,18 @@
 // - LongPressGesture는 이 그리드에 절대 추가하지 않는다(고정 모드는 NumberPad 전용).
 
 import SwiftUI
+import os
 
 // MARK: - SudokuGridView
 
 struct SudokuGridView: View {
+
+    /// 손가락이 머무는 동안에만 존재하는 UI 피드백이다. 선택/입력 도메인 상태와 분리해
+    /// touch-down에서 즉시 표시하되, 실제 콜백은 기존처럼 release 또는 drag에서만 확정한다.
+    private struct TouchFeedbackState {
+        var pressedIndex: Int?
+        var didBecomeDrag = false
+    }
 
     // MARK: 렌더 입력(값 주입)
 
@@ -61,6 +69,10 @@ struct SudokuGridView: View {
 
     /// 이번 제스처가 드래그로 판정되었는지. true면 종료 시 탭 콜백을 보내지 않는다.
     @State private var didDrag = false
+
+    /// `@GestureState`를 써서 제스처 취소·화면 전환에도 pressed 표시가 자동으로 사라지게 한다.
+    /// `didBecomeDrag`는 한 번 drag가 된 손가락이 시작점 근처로 돌아와도 tap 피드백을 되살리지 않는다.
+    @GestureState private var touchFeedback = TouchFeedbackState()
 
     var body: some View {
         // 부모가 배정한 정사각형 영역 안에서만 그린다.
@@ -117,6 +129,10 @@ struct SudokuGridView: View {
             if state == .hintTarget {
                 Rectangle()
                     .strokeBorder(Color.yellow, lineWidth: max(1.5, cellSize * 0.06))
+            }
+            if touchFeedback.pressedIndex == index {
+                Rectangle()
+                    .fill(Color.accentColor.opacity(0.18))
             }
             cellContent(index: index, cellSize: cellSize)
         }
@@ -198,11 +214,36 @@ struct SudokuGridView: View {
     /// 별도의 TapGesture와 충돌하지 않는다.
     private func dragGesture(gridSize: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($touchFeedback) { gesture, feedback, _ in
+                guard !feedback.didBecomeDrag else { return }
+                let kind = GameInputGeometry.classifyGesture(
+                    start: gesture.startLocation,
+                    current: gesture.location
+                )
+                if kind == .drag {
+                    feedback.didBecomeDrag = true
+                    feedback.pressedIndex = nil
+                } else if feedback.pressedIndex == nil {
+                    feedback.pressedIndex = GameInputGeometry.index(
+                        at: gesture.startLocation,
+                        gridSize: gridSize
+                    )
+                }
+            }
             .onChanged { gesture in
                 if !isGestureActive {
                     isGestureActive = true
                     lastDraggedIndex = nil
                     didDrag = false
+                    if let index = GameInputGeometry.index(
+                        at: gesture.startLocation,
+                        gridSize: gridSize
+                    ) {
+                        SudokuPerformanceSignposts.inputSignposter.emitEvent(
+                            "CellTouchDown",
+                            "index=\(index)"
+                        )
+                    }
                 }
 
                 let kind = GameInputGeometry.classifyGesture(
