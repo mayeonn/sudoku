@@ -63,11 +63,13 @@ struct GameViewModelTests {
             recordStore: repo
         )
         let boardViewState = model.boardViewState
+        let controlsViewState = model.controlsViewState
         let headerViewState = model.headerViewState
 
         model.tick()
 
         #expect(model.boardViewState == boardViewState)
+        #expect(model.controlsViewState == controlsViewState)
         #expect(model.headerViewState != headerViewState)
         #expect(model.headerViewState.elapsedTimeText == "00:01")
         #expect(model.state.elapsedSeconds == 1)

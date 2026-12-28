@@ -14,13 +14,12 @@ struct sudokuApp: App {
     @State private var appSession = AppSession()
     @State private var appSettings: AppSettings
     /// 사용자 데이터 store는 폐기로 회복하지 않는다. 열 수 없으면 데이터를 보존한 채 안내·재시도한다.
-    @State private var userDataStore = UserDataStoreLoader(open: {
-        try UserDataContainer.open(layout: .applicationSupport())
-    })
+    @State private var userDataStore: UserDataStoreLoader
 
     init() {
+        let isUITesting = ProcessInfo.processInfo.environment["SUDOKU_UI_TESTING"] == "1"
         let storage: any AppSettingsStorage
-        if ProcessInfo.processInfo.environment["SUDOKU_UI_TESTING"] == "1" {
+        if isUITesting {
             storage = TransientAppSettingsStorage()
         } else {
             storage = UserDefaultsAppSettingsStorage(userDefaults: .standard)
@@ -30,6 +29,13 @@ struct sudokuApp: App {
             settings.errorLimitEnabled = false
         }
         _appSettings = State(initialValue: settings)
+
+        // UI 테스트는 매 실행 빈 in-memory store로 시작해 기기 데이터·이전 실행 결과와 독립적이다.
+        let userDataStore = UserDataStoreLoader(
+            open: isUITesting
+                ? { try UserDataContainer.inMemory() }
+                : { try UserDataContainer.open(layout: .applicationSupport()) })
+        _userDataStore = State(initialValue: userDataStore)
     }
 
     var body: some Scene {

@@ -73,7 +73,11 @@ final class GameViewModel {
         didSet { synchronizePresentation() }
     }
     private(set) var boardViewState = GameBoardViewState.empty
+    private(set) var controlsViewState = GameControlsViewState.empty
     private(set) var headerViewState = GameHeaderViewState.empty
+    /// 마지막으로 projection을 만든 입력. 같으면 다시 만들지 않는다.
+    @ObservationIgnored private var boardInputs: GameBoardViewState.Inputs?
+    @ObservationIgnored private var controlsInputs: GameControlsViewState.Inputs?
     private(set) var resultPresentation: GameResultPresentation?
     private(set) var terminalExitErrorMessage: String?
     /// 진행 중인 판의 마지막 명시적 저장(`saveProgress`)이 실패해 디스크의 진행이 화면보다 뒤처졌는지.
@@ -121,16 +125,16 @@ final class GameViewModel {
     var values: [Int?] { boardViewState.values }
     var isGiven: [Bool] { boardViewState.isGiven }
     var pencilMarks: [Set<Int>] { boardViewState.pencilMarks }
-    var inputMode: InputMode { boardViewState.inputMode }
-    var fixedMode: FixedNumberMode { boardViewState.fixedMode }
+    var inputMode: InputMode { controlsViewState.inputMode }
+    var fixedMode: FixedNumberMode { controlsViewState.fixedMode }
     /// 힌트 시트가 열려 있는 동안에는 undo도 막는다. 시트가 지목한 보드가 바뀌면
     /// 설명과 강조가 어긋나기 때문이다.
-    var canUndo: Bool { boardViewState.canUndo }
+    var canUndo: Bool { controlsViewState.canUndo }
     var mistakeCount: Int { headerViewState.mistakeCount }
     var mistakeLimit: Int? { headerViewState.mistakeLimit }
     /// 툴바 배지에 표시할 **남은** 무료 힌트 수.
     /// GameToolbarView의 시그니처(`hintCount`)와 tool_hint 식별자를 유지하려고 이름을 그대로 둔다.
-    var hintCount: Int { boardViewState.hintCount }
+    var hintCount: Int { controlsViewState.hintCount }
     var elapsedTimeText: String { headerViewState.elapsedTimeText }
     /// 헤더와 완료 기록이 같은 점수 정책을 사용한다. 진행 중에는 현재 시간·오답 수에 따라
     /// 파생하고, 아직 퍼즐이 준비되지 않았을 때만 0을 표시한다.
@@ -145,7 +149,7 @@ final class GameViewModel {
     /// **입력 가능 여부는 이 값으로 판단하지 않는다** — `completedNumbers`가 그 책임을 갖는다.
     /// 두 개념을 한 값에서 파생시켰던 것이 버그의 원인이었다(오답 2개로 표시 개수가 0이 되어
     /// 정답 칸이 비었는데도 입력이 막혔다).
-    var remainingCounts: [Int: Int] { boardViewState.remainingCounts }
+    var remainingCounts: [Int: Int] { controlsViewState.remainingCounts }
 
     /// 더 입력할 곳이 없는 숫자 집합. 숫자패드가 이 숫자만 비활성화한다.
     ///
@@ -153,7 +157,7 @@ final class GameViewModel {
     /// 놓인 개수로 판단하면 오답이 섞였을 때 정답 칸이 남아 있는데도 입력이 막히고,
     /// 그 칸을 채울 방법이 사라진다(오답을 지워야 풀리는데 어느 칸이 오답인지 모른다).
     /// 정답 칸 하나를 지우면 이 집합에서 자동으로 빠지므로 별도 상태가 필요하지 않다.
-    var completedNumbers: Set<Int> { boardViewState.completedNumbers }
+    var completedNumbers: Set<Int> { controlsViewState.completedNumbers }
 
     var pencilMarkHighlight: PencilMarkHighlight? { boardViewState.pencilMarkHighlight }
 
@@ -359,7 +363,7 @@ final class GameViewModel {
 
     /// 힌트를 열 수 있는지. **유일한 게이트**다.
     /// 시트 오픈 경로를 툴바 → requestHint() 하나로 유지해 게이트 우회를 막는다.
-    var canUseHint: Bool { boardViewState.canUseHint }
+    var canUseHint: Bool { controlsViewState.canUseHint }
 
     /// 힌트 요청. 솔버는 nonisolated 동기 API이므로 Solver.swift의 규약대로 Task.detached로 감싼다.
     /// 연속 탭은 `isResolvingHint`(해석 중)와 `hintSession != nil`(시트 열림)이 함께 막는다.
@@ -922,20 +926,38 @@ final class GameViewModel {
 
     // MARK: - Presentation projection
 
-    /// 도메인·메모리 상태에서 두 관찰 projection을 한 곳에서 만든다. 모든 원본 프로퍼티의
+    /// 도메인·메모리 상태에서 관찰 projection을 한 곳에서 만든다. 모든 원본 프로퍼티의
     /// observer가 이 함수로 모이므로 mutation 호출자는 영향 영역을 선언하거나 revision을
-    /// 보정하지 않는다. Equatable 비교 뒤 실제로 달라진 projection만 대입해 타이머 tick이
-    /// 보드 소비자를 무효화하지 않는 경계를 보장한다.
+    /// 보정하지 않는다.
+    ///
+    /// 보드·조작부 projection은 입력이 바뀌었을 때만 다시 만들고, Equatable 비교 뒤 실제로 달라진
+    /// projection만 대입한다. 그래서 타이머 tick이나 한 입력 안의 반복 동기화가 보드·조작부를
+    /// 다시 계산하거나 소비자를 무효화하지 않는다.
     private func synchronizePresentation() {
-        let board = GameBoardViewState(
+        let boardInputs = GameBoardViewState.Inputs(
             state: state,
-            canUndo: canPerformUndo,
-            canUseHint: canRequestHint,
             numberHighlightEnabled: numberHighlightEnabled,
             hintCandidatePreview: sessionCandidatePreview
         )
-        if board != boardViewState {
-            boardViewState = board
+        if boardInputs != self.boardInputs {
+            self.boardInputs = boardInputs
+            let board = GameBoardViewState(boardInputs)
+            if board != boardViewState {
+                boardViewState = board
+            }
+        }
+
+        let controlsInputs = GameControlsViewState.Inputs(
+            state: state,
+            canUndo: canPerformUndo,
+            canUseHint: canRequestHint
+        )
+        if controlsInputs != self.controlsInputs {
+            self.controlsInputs = controlsInputs
+            let controls = GameControlsViewState(controlsInputs)
+            if controls != controlsViewState {
+                controlsViewState = controls
+            }
         }
 
         let header = GameHeaderViewState(

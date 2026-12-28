@@ -10,22 +10,47 @@ struct PencilMarkHighlight: Equatable {
     let cellIndices: Set<Int>
 }
 
-/// 게임 보드와 입력 컨트롤이 함께 소비하는 불변 projection.
+/// 보드(그리드)만 소비하는 불변 projection.
 /// 도메인 `GameState`의 저장 구조와 View의 관찰 구조를 분리해, 새 필드가 추가돼도 호출자가
 /// revision 신호를 수동으로 고르는 대신 이 projection의 값 변화가 갱신 범위를 결정한다.
+/// 조작부 상태는 `GameControlsViewState`로 분리해 연필 토글·힌트 해석 같은 조작부 변화가
+/// 81칸 보드를 다시 그리지 않게 한다.
 struct GameBoardViewState: Equatable {
+    /// projection을 만드는 입력. 같으면 projection을 다시 만들지 않는다(타이머 tick, 한 입력 안의
+    /// 반복 동기화). 배열은 저장 공간을 공유하면 비교가 즉시 끝나므로 키 비교 비용은 작다.
+    struct Inputs: Equatable {
+        let values: [Int?]
+        let isGiven: [Bool]
+        let pencilMarks: [Set<Int>]
+        let selectedIndices: Set<Int>
+        let highlightedNumber: Int?
+        let hintHighlight: HintHighlight
+        let errorIndices: Set<Int>
+        let numberHighlightEnabled: Bool
+        let hintCandidatePreview: [Int: HintCandidatePreview]
+
+        init(
+            state: GameState,
+            numberHighlightEnabled: Bool,
+            hintCandidatePreview: [Int: HintCandidatePreview]
+        ) {
+            values = state.values
+            isGiven = state.isGiven
+            pencilMarks = state.pencilMarks
+            selectedIndices = state.selectedIndices
+            highlightedNumber = state.highlightedNumber
+            hintHighlight = state.hintHighlight
+            errorIndices = state.errorIndices
+            self.numberHighlightEnabled = numberHighlightEnabled
+            self.hintCandidatePreview = hintCandidatePreview
+        }
+    }
+
     let values: [Int?]
     let isGiven: [Bool]
     let pencilMarks: [Set<Int>]
-    let inputMode: InputMode
-    let fixedMode: FixedNumberMode
-    let canUndo: Bool
-    let hintCount: Int
-    let remainingCounts: [Int: Int]
-    let completedNumbers: Set<Int>
     let pencilMarkHighlight: PencilMarkHighlight?
     let renderStates: [CellRenderState]
-    let canUseHint: Bool
     /// 활성 후보 제거 힌트의 칸별 미리보기(메모 없어도 제거 대상을 보드에 표시, 5-2).
     /// 세션 표시 상태이며 영속 메모와 섞지 않는다.
     let hintCandidatePreview: [Int: HintCandidatePreview]
@@ -34,65 +59,30 @@ struct GameBoardViewState: Equatable {
         values: Array(repeating: nil, count: 81),
         isGiven: Array(repeating: false, count: 81),
         pencilMarks: Array(repeating: [], count: 81),
-        inputMode: .normal,
-        fixedMode: .inactive,
-        canUndo: false,
-        hintCount: 0,
-        remainingCounts: Dictionary(uniqueKeysWithValues: (1...9).map { ($0, 9) }),
-        completedNumbers: [],
         pencilMarkHighlight: nil,
         renderStates: Array(repeating: .normal, count: 81),
-        canUseHint: false,
         hintCandidatePreview: [:]
     )
 
-    init(
-        state: GameState?,
-        canUndo: Bool,
-        canUseHint: Bool,
-        numberHighlightEnabled: Bool,
-        hintCandidatePreview: [Int: HintCandidatePreview] = [:]
-    ) {
-        guard let state else {
-            self = .empty
-            return
-        }
-        self.hintCandidatePreview = hintCandidatePreview
+    init(_ inputs: Inputs) {
+        values = inputs.values
+        isGiven = inputs.isGiven
+        pencilMarks = inputs.pencilMarks
+        hintCandidatePreview = inputs.hintCandidatePreview
 
-        values = state.values
-        isGiven = state.isGiven
-        pencilMarks = state.pencilMarks
-        inputMode = state.inputMode
-        fixedMode = state.fixedMode
-        self.canUndo = canUndo
-        hintCount = state.remainingFreeHints
-
-        var placed = [Int: Int]()
-        for value in state.values {
-            if let value { placed[value, default: 0] += 1 }
-        }
-        remainingCounts = Dictionary(
-            uniqueKeysWithValues: (1...9).map { ($0, max(9 - (placed[$0] ?? 0), 0)) }
-        )
-        completedNumbers = Set(
-            (1...9).filter { number in
-                (0..<81).filter { state.solutionBoard[$0] == number }.allSatisfy {
-                    state.values[$0] == number
-                }
-            })
         let relatedIndices = Set(
-            state.selectedIndices.flatMap { index in
+            inputs.selectedIndices.flatMap { index in
                 Board.peers(row: index / 9, column: index % 9)
             }
         )
         let sameNumberIndices: Set<Int>
-        if numberHighlightEnabled, let number = state.highlightedNumber {
-            sameNumberIndices = Set((0..<81).filter { state.values[$0] == number })
+        if inputs.numberHighlightEnabled, let number = inputs.highlightedNumber {
+            sameNumberIndices = Set((0..<81).filter { inputs.values[$0] == number })
             pencilMarkHighlight = PencilMarkHighlight(
                 number: number,
                 cellIndices: Set(
                     (0..<81).filter {
-                        state.values[$0] == nil && state.pencilMarks[$0].contains(number)
+                        inputs.values[$0] == nil && inputs.pencilMarks[$0].contains(number)
                     })
             )
         } else {
@@ -100,43 +90,111 @@ struct GameBoardViewState: Equatable {
             pencilMarkHighlight = nil
         }
         renderStates = CellRenderState.resolveBoard(
-            selectedIndices: state.selectedIndices,
+            selectedIndices: inputs.selectedIndices,
             relatedIndices: relatedIndices,
             sameNumberIndices: sameNumberIndices,
-            hintHighlight: state.hintHighlight,
-            errorIndices: state.errorIndices
+            hintHighlight: inputs.hintHighlight,
+            errorIndices: inputs.errorIndices
         )
-        self.canUseHint = canUseHint
     }
 
     private init(
         values: [Int?],
         isGiven: [Bool],
         pencilMarks: [Set<Int>],
-        inputMode: InputMode,
-        fixedMode: FixedNumberMode,
-        canUndo: Bool,
-        hintCount: Int,
-        remainingCounts: [Int: Int],
-        completedNumbers: Set<Int>,
         pencilMarkHighlight: PencilMarkHighlight?,
         renderStates: [CellRenderState],
-        canUseHint: Bool,
         hintCandidatePreview: [Int: HintCandidatePreview]
     ) {
         self.values = values
         self.isGiven = isGiven
         self.pencilMarks = pencilMarks
+        self.pencilMarkHighlight = pencilMarkHighlight
+        self.renderStates = renderStates
+        self.hintCandidatePreview = hintCandidatePreview
+    }
+}
+
+/// 툴바와 숫자패드가 소비하는 불변 projection. 보드와 관찰 단위를 나눈 이유는
+/// `GameBoardViewState` 참조.
+struct GameControlsViewState: Equatable {
+    /// projection을 만드는 입력. 의미는 `GameBoardViewState.Inputs`와 같다.
+    struct Inputs: Equatable {
+        let values: [Int?]
+        let solutionBoard: [Int]
+        let inputMode: InputMode
+        let fixedMode: FixedNumberMode
+        let canUndo: Bool
+        let hintCount: Int
+        let canUseHint: Bool
+
+        init(state: GameState, canUndo: Bool, canUseHint: Bool) {
+            values = state.values
+            solutionBoard = state.solutionBoard
+            inputMode = state.inputMode
+            fixedMode = state.fixedMode
+            self.canUndo = canUndo
+            hintCount = state.remainingFreeHints
+            self.canUseHint = canUseHint
+        }
+    }
+
+    let inputMode: InputMode
+    let fixedMode: FixedNumberMode
+    let canUndo: Bool
+    let hintCount: Int
+    let canUseHint: Bool
+    let remainingCounts: [Int: Int]
+    let completedNumbers: Set<Int>
+
+    static let empty = GameControlsViewState(
+        inputMode: .normal,
+        fixedMode: .inactive,
+        canUndo: false,
+        hintCount: 0,
+        canUseHint: false,
+        remainingCounts: Dictionary(uniqueKeysWithValues: (1...9).map { ($0, 9) }),
+        completedNumbers: []
+    )
+
+    init(_ inputs: Inputs) {
+        inputMode = inputs.inputMode
+        fixedMode = inputs.fixedMode
+        canUndo = inputs.canUndo
+        hintCount = inputs.hintCount
+        canUseHint = inputs.canUseHint
+
+        // 놓인 개수와 정답 칸 미완성 숫자를 한 번의 81칸 순회로 함께 구한다.
+        var placed = [Int: Int]()
+        var incomplete = Set<Int>()
+        for index in 0..<81 {
+            if let value = inputs.values[index] { placed[value, default: 0] += 1 }
+            if inputs.values[index] != inputs.solutionBoard[index] {
+                incomplete.insert(inputs.solutionBoard[index])
+            }
+        }
+        remainingCounts = Dictionary(
+            uniqueKeysWithValues: (1...9).map { ($0, max(9 - (placed[$0] ?? 0), 0)) }
+        )
+        completedNumbers = Set(1...9).subtracting(incomplete)
+    }
+
+    private init(
+        inputMode: InputMode,
+        fixedMode: FixedNumberMode,
+        canUndo: Bool,
+        hintCount: Int,
+        canUseHint: Bool,
+        remainingCounts: [Int: Int],
+        completedNumbers: Set<Int>
+    ) {
         self.inputMode = inputMode
         self.fixedMode = fixedMode
         self.canUndo = canUndo
         self.hintCount = hintCount
+        self.canUseHint = canUseHint
         self.remainingCounts = remainingCounts
         self.completedNumbers = completedNumbers
-        self.pencilMarkHighlight = pencilMarkHighlight
-        self.renderStates = renderStates
-        self.canUseHint = canUseHint
-        self.hintCandidatePreview = hintCandidatePreview
     }
 }
 
