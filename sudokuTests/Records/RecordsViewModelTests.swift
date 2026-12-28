@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct RecordsViewModelTests {
     @Test func repositoryFailureThenRetryLoadsPopulatedSummary() throws {
-        let repository = FakeRecordsRepository()
+        let repository = FakeRecordsStore()
         repository.fetchError = TestRecordsError.forced
         let viewModel = RecordsViewModel(notificationCenter: NotificationCenter())
 
@@ -26,7 +26,7 @@ struct RecordsViewModelTests {
     }
 
     @Test func repeatedStartRefreshAndSceneActivationReplacePopulatedAndEmptyStates() throws {
-        let repository = FakeRecordsRepository()
+        let repository = FakeRecordsStore()
         repository.records = [Self.record(id: "first")]
         let viewModel = RecordsViewModel(notificationCenter: NotificationCenter())
 
@@ -51,7 +51,7 @@ struct RecordsViewModelTests {
 
     @Test func calendarAndTimeZoneNotificationsReloadWithoutDuplicateSubscriptions() async {
         let center = NotificationCenter()
-        let repository = FakeRecordsRepository()
+        let repository = FakeRecordsStore()
         let viewModel = RecordsViewModel(notificationCenter: center)
 
         viewModel.start(repository: repository)
@@ -74,7 +74,7 @@ struct RecordsViewModelTests {
 
     private static func waitForFetchCount(
         _ expected: Int,
-        repository: FakeRecordsRepository
+        repository: FakeRecordsStore
     ) async {
         for _ in 0..<20 where repository.fetchCallCount < expected {
             await Task.yield()
@@ -91,14 +91,13 @@ struct RecordsViewModelTests {
             hintsUsed: 0,
             completedAt: Date(),
             requiresGuessing: false,
-            userID: nil,
             score: 100
         )
     }
 }
 
 @MainActor
-private final class FakeRecordsRepository: GameRecordRepository {
+private final class FakeRecordsStore: LocalGameRecordStore {
     var records: [CompletedGameRecord] = []
     var fetchError: (any Error)?
     private(set) var fetchCallCount = 0

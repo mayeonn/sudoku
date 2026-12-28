@@ -1,13 +1,10 @@
-import SwiftData
 import SwiftUI
 
 struct HomeView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(LocalGameStores.self) private var localStores
     @Environment(AppSettings.self) private var settings
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
-    @Query(sort: \PuzzleProgress.updatedAt, order: .reverse) private var progressItems: [PuzzleProgress]
-    @Query private var recordItems: [GameRecord]
     @State private var viewModel = HomeViewModel()
 
     private let puzzleFactory: PuzzleFactory?
@@ -127,7 +124,7 @@ struct HomeView: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(AppPalette.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: "Sudoku"))
-        .task(id: persistenceMembership) {
+        .task(id: localStores.membershipRevision) {
             start()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -237,26 +234,10 @@ struct HomeView: View {
         .padding(.vertical, 24)
     }
 
-    private var persistenceMembership: HomePersistenceMembership {
-        HomePersistenceMembership(
-            progressIDs: progressItems.map(\.id),
-            recordIDs: recordItems.map(\.id)
-        )
-    }
-
-    private var progressRepository: SwiftDataGameProgressRepository {
-        SwiftDataGameProgressRepository(context: modelContext)
-    }
-
-    private var recordRepository: SwiftDataGameRecordRepository {
-        SwiftDataGameRecordRepository(context: modelContext)
-    }
-
     private func start() {
         viewModel.start(
-            progressRepository: progressRepository,
-            recordRepository: recordRepository,
-            userID: session.userId
+            progressStore: localStores.makeProgressStore(),
+            recordStore: localStores.makeRecordStore()
         )
     }
 
@@ -278,7 +259,6 @@ struct HomeView: View {
         viewModel.startNewGame(
             difficulty: difficulty,
             mistakeLimit: settings.errorLimitEnabled ? 3 : nil,
-            errorMode: GameErrorMode.from(settings.errorMode),
             puzzleFactory: factory
         )
     }
@@ -290,8 +270,5 @@ struct HomeView: View {
     )
     .environment(AppSession())
     .environment(AppSettings.transient())
-    .modelContainer(
-        for: UserDataContainer.models,
-        inMemory: true
-    )
+    .localGameStores(.preview())
 }

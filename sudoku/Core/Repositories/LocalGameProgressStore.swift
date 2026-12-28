@@ -1,11 +1,14 @@
-// GameProgressRepository.swift
+// LocalGameProgressStore.swift
 // sudoku
+//
+// 기기 안의 진행 snapshot port(v1 launch scope 6.3). 동기·`@MainActor`이며 로컬 저장만 소유한다.
+// 서버 attempt·대전 상태 같은 원격 상태를 이 protocol 뒤에 두지 않는다.
 
 import Foundation
 import SwiftData
 
 @MainActor
-protocol GameProgressRepository {
+protocol LocalGameProgressStore {
     func loadProgresses() throws -> RestoredGameProgresses
     /// 빠른 연속 변경을 최신 상태 하나로 합쳐 stage한다. 실제 구현은 입력 callback에서
     /// snapshot 인코딩이나 동기 디스크 저장을 수행하지 않는다.
@@ -21,7 +24,7 @@ protocol GameProgressRepository {
     func deleteProgress(attemptID: String) throws
 }
 
-extension GameProgressRepository {
+extension LocalGameProgressStore {
     /// 테스트 저장소와 단순 구현은 기존 즉시 저장 의미를 유지한다. 실제 SwiftData 저장소만
     /// stage와 flush를 분리해 메인 스레드 입력 경로에서 context.save()를 제거한다.
     func stageProgress(_ state: GameState) throws {
@@ -41,9 +44,10 @@ struct RestoredGameProgresses: Equatable {
 }
 
 @MainActor
-final class SwiftDataGameProgressRepository: GameProgressRepository {
+final class SwiftDataGameProgressStore: LocalGameProgressStore {
     private let context: ModelContext
     private let encoder = JSONEncoder()
+    private let onMembershipChange: @MainActor () -> Void
     /// 빠른 연속 입력을 하나의 최신 snapshot으로 합치는 지연. lifecycle flush는 이 지연을
     /// 기다리지 않고 `saveProgress`에서 즉시 최신 상태를 저장한다.
     private let stagingDelayNanoseconds: UInt64
@@ -53,9 +57,14 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
     /// rollback 뒤에는 ModelContext 객체 상태를 신뢰할 수 없으므로 반드시 비운다.
     private var progressCache: [String: PuzzleProgress] = [:]
 
-    init(context: ModelContext, stagingDelayNanoseconds: UInt64 = 250_000_000) {
+    init(
+        context: ModelContext,
+        stagingDelayNanoseconds: UInt64 = 250_000_000,
+        onMembershipChange: @escaping @MainActor () -> Void = {}
+    ) {
         self.context = context
         self.stagingDelayNanoseconds = stagingDelayNanoseconds
+        self.onMembershipChange = onMembershipChange
     }
 
     /// 현재 포맷의 진행 행만 복원한다. decode 또는 구조 검증에 실패한 개발 데이터는 삭제한다.
@@ -96,6 +105,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         }
         do {
             try context.save()
+            onMembershipChange()
         } catch {
             context.rollback()
             progressCache.removeAll()
@@ -128,7 +138,8 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
 
                 try Task.checkCancellation()
                 guard revision == self.stagingRevision else { return }
-                try self.applyStagedProgress(state, snapshotData: data)
+                let inserted = try self.applyStagedProgress(state, snapshotData: data)
+                if inserted { self.onMembershipChange() }
             } catch is CancellationError {
                 // 새 입력 또는 명시적 flush가 이 snapshot을 대체했다.
             } catch {
@@ -144,8 +155,9 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         cancelPendingStage()
         do {
             let data = try encoder.encode(GameStateSnapshot(state: state))
-            try applyStagedProgress(state, snapshotData: data)
+            let inserted = try applyStagedProgress(state, snapshotData: data)
             try context.save()
+            if inserted { onMembershipChange() }
         } catch {
             context.rollback()
             progressCache.removeAll()
@@ -158,6 +170,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         let data = try encoder.encode(GameStateSnapshot(state: state))
         let descriptor = FetchDescriptor<PuzzleProgress>()
         let progresses = try context.fetch(descriptor)
+        var membershipChanged = false
 
         let replacement: PuzzleProgress
         if let current = progresses.first(where: { $0.id == state.attemptID }) {
@@ -167,6 +180,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
             let inserted = PuzzleProgress(state: state, snapshotData: data)
             context.insert(inserted)
             replacement = inserted
+            membershipChanged = true
         }
 
         for progress in progresses where progress.id != state.attemptID {
@@ -175,6 +189,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
             // 없는 행은 활성 진행일 수 없으므로 새 진행으로 교체하는 시점에 함께 정리한다.
             if restored == nil || !(restored?.isCompleted == true || restored?.isFailed == true) {
                 context.delete(progress)
+                membershipChanged = true
             }
         }
 
@@ -182,6 +197,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
             try context.save()
             progressCache.removeAll(keepingCapacity: true)
             progressCache[state.attemptID] = replacement
+            if membershipChanged { onMembershipChange() }
         } catch {
             context.rollback()
             progressCache.removeAll()
@@ -192,6 +208,7 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
     func discardActiveProgresses() throws {
         cancelPendingStage()
         let progresses = try context.fetch(FetchDescriptor<PuzzleProgress>())
+        var membershipChanged = false
 
         for progress in progresses {
             let restored = try? GameStateSnapshot.restoreState(from: progress.snapshotData)
@@ -199,12 +216,14 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
             // terminal 행은 FinalizeTerminalGameUseCase의 기록 확정 재시도를 위해 보존한다.
             if restored == nil || !(restored?.isCompleted == true || restored?.isFailed == true) {
                 context.delete(progress)
+                membershipChanged = true
             }
         }
 
         do {
             try context.save()
             progressCache.removeAll()
+            if membershipChanged { onMembershipChange() }
         } catch {
             context.rollback()
             progressCache.removeAll()
@@ -217,12 +236,14 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         let descriptor = FetchDescriptor<PuzzleProgress>(
             predicate: #Predicate { $0.id == attemptID }
         )
-        for progress in try context.fetch(descriptor) {
+        let progresses = try context.fetch(descriptor)
+        for progress in progresses {
             context.delete(progress)
         }
         do {
             try context.save()
             progressCache.removeValue(forKey: attemptID)
+            if !progresses.isEmpty { onMembershipChange() }
         } catch {
             context.rollback()
             progressCache.removeAll()
@@ -242,12 +263,13 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         pendingStageTask = nil
     }
 
-    private func applyStagedProgress(_ state: GameState, snapshotData data: Data) throws {
+    /// 기존 행 갱신이면 false, 새 행을 삽입하면 true를 반환한다.
+    private func applyStagedProgress(_ state: GameState, snapshotData data: Data) throws -> Bool {
         let attemptID = state.attemptID
 
         if let progress = progressCache[attemptID] {
             progress.update(from: state, snapshotData: data)
-            return
+            return false
         }
 
         let descriptor = FetchDescriptor<PuzzleProgress>(
@@ -256,11 +278,12 @@ final class SwiftDataGameProgressRepository: GameProgressRepository {
         if let progress = try context.fetch(descriptor).first {
             progress.update(from: state, snapshotData: data)
             progressCache[attemptID] = progress
-            return
+            return false
         }
 
         let progress = PuzzleProgress(state: state, snapshotData: data)
         context.insert(progress)
         progressCache[attemptID] = progress
+        return true
     }
 }

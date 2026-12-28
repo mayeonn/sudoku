@@ -150,7 +150,7 @@ struct RecordStatisticsCalculatorTests {
         container.mainContext.insert(row)
         try container.mainContext.save()
 
-        let repository = SwiftDataGameRecordRepository(context: container.mainContext)
+        let repository = SwiftDataGameRecordStore(context: container.mainContext)
         #expect(throws: GameRecordConversionError.invalidDifficulty(999)) {
             _ = try repository.fetchAll()
         }
@@ -172,7 +172,6 @@ struct RecordStatisticsCalculatorTests {
             hintsUsed: 0,
             completedAt: completedAt,
             requiresGuessing: false,
-            userID: nil,
             score: score
         )
     }

@@ -32,19 +32,16 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
     let hintsUsed: Int
     let completedAt: Date
     let requiresGuessing: Bool
-    let userID: String?
     let score: Int
-    /// 이 판에 실제로 적용된 오답 처리 정책.
-    let errorMode: GameErrorMode
     /// 이 판에 실제로 적용된 오답 제한. nil은 제한 OFF다.
     let mistakeLimit: Int?
     /// 완료 시점에 사용한 점수 공식 버전.
     let scoreFormulaVersion: ScoreFormulaVersion
 
-    /// 신규 완료 경로(`FinalizeTerminalGameUseCase`) 전용. errorMode·scoreFormulaVersion을
+    /// 신규 완료 경로(`FinalizeTerminalGameUseCase`) 전용. scoreFormulaVersion을
     /// 반드시 채워 조건 계약을 강제한다. mistakeLimit == nil은 "제한 OFF"로 유효하다.
     @MainActor
-    init?(state: GameState, userID: String?, score: Int) {
+    init?(state: GameState, score: Int) {
         guard state.isCompleted, !state.isFailed, let completedAt = state.completedAt else { return nil }
         id = state.attemptID
         puzzleID = state.puzzleID
@@ -55,9 +52,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         hintsUsed = state.hintsUsed
         self.completedAt = completedAt
         requiresGuessing = state.requiresGuessing
-        self.userID = userID
         self.score = score
-        errorMode = state.errorMode
         mistakeLimit = state.mistakeLimit
         scoreFormulaVersion = .v3
     }
@@ -66,8 +61,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         id: String, puzzleID: String, skeletonID: String? = nil,
         difficulty: Difficulty, elapsedSeconds: Int,
         mistakeCount: Int, hintsUsed: Int, completedAt: Date, requiresGuessing: Bool,
-        userID: String?, score: Int,
-        errorMode: GameErrorMode = .immediate,
+        score: Int,
         mistakeLimit: Int? = nil,
         scoreFormulaVersion: ScoreFormulaVersion = .v3
     ) {
@@ -80,9 +74,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         self.hintsUsed = hintsUsed
         self.completedAt = completedAt
         self.requiresGuessing = requiresGuessing
-        self.userID = userID
         self.score = score
-        self.errorMode = errorMode
         self.mistakeLimit = mistakeLimit
         self.scoreFormulaVersion = scoreFormulaVersion
     }
@@ -91,7 +83,6 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
 
 nonisolated enum GameRecordConversionError: Error, Equatable {
     case invalidDifficulty(Int)
-    case invalidErrorMode(String)
     case invalidScoreFormulaVersion(Int)
 }
 
@@ -108,9 +99,7 @@ final class GameRecord {
     var hintsUsed: Int
     var completedAt: Date
     var requiresGuessing: Bool
-    var userID: String?
     var score: Int
-    var errorModeRaw: String
     var mistakeLimit: Int?
     var scoreFormulaVersionRaw: Int
 
@@ -124,9 +113,7 @@ final class GameRecord {
         hintsUsed = record.hintsUsed
         completedAt = record.completedAt
         requiresGuessing = record.requiresGuessing
-        userID = record.userID
         score = record.score
-        errorModeRaw = record.errorMode.rawValue
         mistakeLimit = record.mistakeLimit
         scoreFormulaVersionRaw = record.scoreFormulaVersion.rawValue
     }
@@ -134,9 +121,6 @@ final class GameRecord {
     func completedRecord() throws -> CompletedGameRecord {
         guard let difficulty = Difficulty(rawValue: difficultyRaw) else {
             throw GameRecordConversionError.invalidDifficulty(difficultyRaw)
-        }
-        guard let errorMode = GameErrorMode(rawValue: errorModeRaw) else {
-            throw GameRecordConversionError.invalidErrorMode(errorModeRaw)
         }
         guard let scoreFormulaVersion = ScoreFormulaVersion(rawValue: scoreFormulaVersionRaw) else {
             throw GameRecordConversionError.invalidScoreFormulaVersion(scoreFormulaVersionRaw)
@@ -151,9 +135,7 @@ final class GameRecord {
             hintsUsed: hintsUsed,
             completedAt: completedAt,
             requiresGuessing: requiresGuessing,
-            userID: userID,
             score: score,
-            errorMode: errorMode,
             mistakeLimit: mistakeLimit,
             scoreFormulaVersion: scoreFormulaVersion
         )

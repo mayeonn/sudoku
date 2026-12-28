@@ -5,16 +5,6 @@ import Foundation
 import Observation
 import os
 
-nonisolated struct HomePersistenceMembership: Equatable {
-    let progressIDs: [String]
-    let recordIDs: [String]
-
-    init(progressIDs: [String], recordIDs: [String]) {
-        self.progressIDs = progressIDs.sorted()
-        self.recordIDs = recordIDs.sorted()
-    }
-}
-
 @MainActor
 @Observable
 final class HomeViewModel {
@@ -42,36 +32,33 @@ final class HomeViewModel {
     @ObservationIgnored private(set) var newGameCompletionTask: Task<Void, Never>?
     @ObservationIgnored private var newGameToken: UUID?
 
-    @ObservationIgnored private var progressRepository: (any GameProgressRepository)?
-    @ObservationIgnored private var recordRepository: (any GameRecordRepository)?
-    @ObservationIgnored private var userID: String?
+    @ObservationIgnored private var progressStore: (any LocalGameProgressStore)?
+    @ObservationIgnored private var recordStore: (any LocalGameRecordStore)?
 
     func start(
-        progressRepository: any GameProgressRepository,
-        recordRepository: any GameRecordRepository,
-        userID: String?
+        progressStore: any LocalGameProgressStore,
+        recordStore: any LocalGameRecordStore
     ) {
-        self.progressRepository = progressRepository
-        self.recordRepository = recordRepository
-        self.userID = userID
+        self.progressStore = progressStore
+        self.recordStore = recordStore
         refresh()
     }
 
     func refresh() {
-        guard let progressRepository, let recordRepository else { return }
+        guard let progressStore, let recordStore else { return }
         isLoadingProgress = true
         defer { isLoadingProgress = false }
 
         do {
-            let restored = try progressRepository.loadProgresses()
+            let restored = try progressStore.loadProgresses()
             let finalizer = FinalizeTerminalGameUseCase(
-                progressRepository: progressRepository,
-                recordRepository: recordRepository
+                progressStore: progressStore,
+                recordStore: recordStore
             )
             for state in restored.terminal {
-                finalizer.execute(state: state, userID: userID)
+                finalizer.execute(state: state)
             }
-            restorableProgress = try progressRepository.loadProgresses().active
+            restorableProgress = try progressStore.loadProgresses().active
             progressLoadErrorMessage = nil
         } catch {
             // A transient read failure must not erase a previously verified Continue target.
@@ -79,7 +66,7 @@ final class HomeViewModel {
         }
 
         do {
-            highestScore = try LoadHighestScoreUseCase(repository: recordRepository).execute()
+            highestScore = try LoadHighestScoreUseCase(repository: recordStore).execute()
             didFailHighestScore = false
         } catch {
             highestScore = nil
@@ -103,10 +90,9 @@ final class HomeViewModel {
     func startNewGame(
         difficulty: Difficulty,
         mistakeLimit: Int?,
-        errorMode: GameErrorMode,
         puzzleFactory: @escaping PuzzleFactory
     ) {
-        guard progressRepository != nil, newGameTask == nil else { return }
+        guard progressStore != nil, newGameTask == nil else { return }
 
         let token = UUID()
         newGameToken = token
@@ -143,8 +129,7 @@ final class HomeViewModel {
                     outcome: outcome,
                     token: token,
                     difficulty: difficulty,
-                    mistakeLimit: mistakeLimit,
-                    errorMode: errorMode
+                    mistakeLimit: mistakeLimit
                 ) ?? "discarded"
             signposter.endInterval(
                 "GameStart",
@@ -174,10 +159,9 @@ final class HomeViewModel {
         outcome: NewGameWorkerOutcome,
         token: UUID,
         difficulty: Difficulty,
-        mistakeLimit: Int?,
-        errorMode: GameErrorMode
+        mistakeLimit: Int?
     ) -> String {
-        guard newGameToken == token, let progressRepository else { return "cancelled" }
+        guard newGameToken == token, let progressStore else { return "cancelled" }
 
         let result: String
         switch outcome {
@@ -185,11 +169,10 @@ final class HomeViewModel {
             let state = GameState(
                 generatedPuzzle: puzzle,
                 requestedDifficulty: difficulty,
-                mistakeLimit: mistakeLimit,
-                errorMode: errorMode
+                mistakeLimit: mistakeLimit
             )
             do {
-                try progressRepository.replaceActiveProgress(with: state)
+                try progressStore.replaceActiveProgress(with: state)
                 restorableProgress = state
                 preparedGameState = state
                 isDifficultySheetPresented = false

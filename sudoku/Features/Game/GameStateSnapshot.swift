@@ -7,7 +7,7 @@
 import Foundation
 
 nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
-    static let currentVersion = 6
+    static let currentVersion = 7
 
     var version: Int
     var attemptID: String
@@ -30,7 +30,6 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
     var errorIndices: [Int]
     var mistakeCount: Int
     var mistakeLimit: Int?
-    var errorModeRaw: String
     var elapsedSeconds: Int
     var hintsUsed: Int
     var requiresGuessing: Bool
@@ -59,7 +58,6 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
         errorIndices = state.errorIndices.sorted()
         mistakeCount = state.mistakeCount
         mistakeLimit = state.mistakeLimit
-        errorModeRaw = state.errorMode.rawValue
         elapsedSeconds = state.elapsedSeconds
         hintsUsed = state.hintsUsed
         requiresGuessing = state.requiresGuessing
@@ -78,7 +76,6 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
             version == Self.currentVersion,
             let requested = Difficulty(rawValue: requestedDifficultyRaw),
             let actual = Difficulty(rawValue: difficultyRaw),
-            let errorMode = GameErrorMode(rawValue: errorModeRaw),
             puzzleBoard.count == 81,
             solutionBoard.count == 81,
             values.count == 81,
@@ -141,7 +138,6 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
             errorIndices: Set(errorIndices),
             mistakeCount: mistakeCount,
             mistakeLimit: mistakeLimit,
-            errorMode: errorMode,
             elapsedSeconds: elapsedSeconds,
             hintsUsed: hintsUsed,
             requiresGuessing: requiresGuessing,

@@ -14,7 +14,7 @@ import os
 @Observable
 final class UserDataStoreLoader {
     enum State {
-        case ready(ModelContainer)
+        case ready(LocalGameStores)
         case failed
     }
 
@@ -28,7 +28,7 @@ final class UserDataStoreLoader {
         state = Self.attempt(open)
     }
 
-    /// 실패 상태에서만 다시 연다. 이미 열린 container는 교체하지 않는다.
+    /// 실패 상태에서만 다시 연다. 이미 열린 store는 교체하지 않는다.
     func retry() {
         guard case .failed = state else { return }
         state = Self.attempt(open)
@@ -36,7 +36,7 @@ final class UserDataStoreLoader {
 
     private static func attempt(_ open: () throws -> ModelContainer) -> State {
         do {
-            return .ready(try open())
+            return .ready(LocalGameStores(container: try open()))
         } catch {
             logger.error("UserData store open failed: \(String(describing: error))")
             return .failed

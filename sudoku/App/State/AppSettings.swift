@@ -9,14 +9,8 @@ final class AppSettings {
     var theme: Theme {
         didSet { persistIfChanged(from: oldValue, to: theme) }
     }
-    var soundEnabled: Bool {
-        didSet { persistIfChanged(from: oldValue, to: soundEnabled) }
-    }
     var hapticEnabled: Bool {
         didSet { persistIfChanged(from: oldValue, to: hapticEnabled) }
-    }
-    var errorMode: ErrorMode {
-        didSet { persistIfChanged(from: oldValue, to: errorMode) }
     }
     var errorLimitEnabled: Bool {
         didSet { persistIfChanged(from: oldValue, to: errorLimitEnabled) }
@@ -39,9 +33,7 @@ final class AppSettings {
         }
 
         theme = snapshot.flatMap { Theme(rawValue: $0.themeRaw ?? "") } ?? .system
-        soundEnabled = snapshot?.soundEnabled ?? true
         hapticEnabled = snapshot?.hapticEnabled ?? true
-        errorMode = snapshot.flatMap { ErrorMode(rawValue: $0.errorModeRaw ?? "") } ?? .immediate
         errorLimitEnabled = snapshot?.errorLimitEnabled ?? true
         numberHighlightEnabled = snapshot?.numberHighlightEnabled ?? true
     }
@@ -56,11 +48,6 @@ final class AppSettings {
         case dark
     }
 
-    enum ErrorMode: String, Codable, CaseIterable {
-        case immediate
-        case manual
-    }
-
     private func persistIfChanged<Value: Equatable>(from oldValue: Value, to newValue: Value) {
         guard oldValue != newValue else { return }
         try? storage.save(snapshot)
@@ -69,9 +56,7 @@ final class AppSettings {
     private var snapshot: AppSettingsSnapshot {
         AppSettingsSnapshot(
             themeRaw: theme.rawValue,
-            soundEnabled: soundEnabled,
             hapticEnabled: hapticEnabled,
-            errorModeRaw: errorMode.rawValue,
             errorLimitEnabled: errorLimitEnabled,
             numberHighlightEnabled: numberHighlightEnabled
         )

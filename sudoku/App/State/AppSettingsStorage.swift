@@ -3,30 +3,24 @@
 import Foundation
 
 struct AppSettingsSnapshot: Codable, Equatable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     let version: Int
     let themeRaw: String?
-    let soundEnabled: Bool?
     let hapticEnabled: Bool?
-    let errorModeRaw: String?
     let errorLimitEnabled: Bool?
     let numberHighlightEnabled: Bool?
 
     init(
         version: Int = Self.currentVersion,
         themeRaw: String?,
-        soundEnabled: Bool?,
         hapticEnabled: Bool?,
-        errorModeRaw: String?,
         errorLimitEnabled: Bool?,
         numberHighlightEnabled: Bool?
     ) {
         self.version = version
         self.themeRaw = themeRaw
-        self.soundEnabled = soundEnabled
         self.hapticEnabled = hapticEnabled
-        self.errorModeRaw = errorModeRaw
         self.errorLimitEnabled = errorLimitEnabled
         self.numberHighlightEnabled = numberHighlightEnabled
     }
@@ -34,9 +28,7 @@ struct AppSettingsSnapshot: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case version
         case themeRaw
-        case soundEnabled
         case hapticEnabled
-        case errorModeRaw
         case errorLimitEnabled
         case numberHighlightEnabled
     }
@@ -45,9 +37,7 @@ struct AppSettingsSnapshot: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = (try? container.decode(Int.self, forKey: .version)) ?? 0
         themeRaw = try? container.decode(String.self, forKey: .themeRaw)
-        soundEnabled = try? container.decode(Bool.self, forKey: .soundEnabled)
         hapticEnabled = try? container.decode(Bool.self, forKey: .hapticEnabled)
-        errorModeRaw = try? container.decode(String.self, forKey: .errorModeRaw)
         errorLimitEnabled = try? container.decode(Bool.self, forKey: .errorLimitEnabled)
         numberHighlightEnabled = try? container.decode(Bool.self, forKey: .numberHighlightEnabled)
     }

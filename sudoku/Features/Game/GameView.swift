@@ -21,10 +21,9 @@ struct GameView: View {
 
     init(
         initialState: GameState,
-        progressRepository: any GameProgressRepository,
-        recordRepository: any GameRecordRepository,
+        progressStore: any LocalGameProgressStore,
+        recordStore: any LocalGameRecordStore,
         numberHighlightEnabled: Bool,
-        userID: String? = nil,
         onExit: @escaping () -> Void = {},
         onStartNewGame: @escaping () -> Void = {}
     ) {
@@ -33,9 +32,8 @@ struct GameView: View {
         _viewModel = State(
             initialValue: GameViewModel(
                 initialState: initialState,
-                progressRepository: progressRepository,
-                recordRepository: recordRepository,
-                userID: userID,
+                progressStore: progressStore,
+                recordStore: recordStore,
                 numberHighlightEnabled: numberHighlightEnabled
             )
         )
@@ -289,18 +287,18 @@ private struct GameHeaderSection: View {
 
 #if DEBUG
     #Preview("게임") {
-        let repository = GamePreviewRepository()
+        let repository = GamePreviewStore()
         GameView(
             initialState: .preview,
-            progressRepository: repository,
-            recordRepository: repository,
+            progressStore: repository,
+            recordStore: repository,
             numberHighlightEnabled: true
         )
         .environment(AppSettings.transient())
     }
 
     @MainActor
-    private final class GamePreviewRepository: GameProgressRepository, GameRecordRepository {
+    private final class GamePreviewStore: LocalGameProgressStore, LocalGameRecordStore {
         func loadProgresses() throws -> RestoredGameProgresses {
             RestoredGameProgresses(active: nil, terminal: [])
         }

@@ -97,6 +97,14 @@ struct PersistentStoreSeparationTests {
         #expect(try isExcludedFromBackup(layout.puzzleBankDirectory))
     }
 
+    /// v1 launch scope 6.2: 완료 기록·진행은 계정과 무관한 로컬 게임 사실만 저장한다.
+    /// 미래의 계정 귀속은 별도 `RecordAttribution`이 소유한다.
+    @Test func userDataSchemaHasNoAccountOwnershipFields() {
+        let propertyNames = UserDataContainer.schema.entities.flatMap { $0.properties.map { $0.name.lowercased() } }
+        #expect(!propertyNames.isEmpty)
+        #expect(!propertyNames.contains { $0.contains("user") || $0.contains("account") })
+    }
+
     /// 사용자 데이터는 재생성할 수 없으므로 open 실패를 폐기·재작성으로 회복하지 않는다.
     @Test func unreadableUserDataStoreFailsWithoutBeingDeletedOrRewritten() throws {
         let layout = try makeTemporaryLayout()
@@ -136,10 +144,14 @@ struct PersistentStoreSeparationTests {
             Issue.record("원인 해소 후 재시도는 store를 열어야 한다")
             return
         }
-        #expect(opened === container)
 
         loader.retry()
         #expect(attempts == 2)
+        guard case .ready(let stillOpened) = loader.state else {
+            Issue.record("열린 store는 retry로 교체되지 않아야 한다")
+            return
+        }
+        #expect(stillOpened === opened)
     }
 
     /// 디렉터리 준비·backup 제외 실패는 store 손상이 아니므로 cache를 폐기하지 않는다.
@@ -160,20 +172,20 @@ struct PersistentStoreSeparationTests {
     // MARK: - Fixtures
 
     private func saveUserData(into container: ModelContainer) throws {
-        try SwiftDataGameProgressRepository(context: container.mainContext)
+        try SwiftDataGameProgressStore(context: container.mainContext)
             .saveProgress(Self.makeState(attemptID: "active"))
 
         var completed = Self.makeState(attemptID: "completed")
         completed.values[2] = completed.solutionBoard[2]
         completed.markCompleted(at: Date(timeIntervalSince1970: 1))
-        let record = try #require(CompletedGameRecord(state: completed, userID: nil, score: 10))
-        try SwiftDataGameRecordRepository(context: container.mainContext).save(record)
+        let record = try #require(CompletedGameRecord(state: completed, score: 10))
+        try SwiftDataGameRecordStore(context: container.mainContext).save(record)
     }
 
     private func expectUserDataPreserved(in container: ModelContainer) throws {
-        let progresses = try SwiftDataGameProgressRepository(context: container.mainContext).loadProgresses()
+        let progresses = try SwiftDataGameProgressStore(context: container.mainContext).loadProgresses()
         #expect(progresses.active?.attemptID == "active")
-        let records = try SwiftDataGameRecordRepository(context: container.mainContext).fetchAll()
+        let records = try SwiftDataGameRecordStore(context: container.mainContext).fetchAll()
         #expect(records.map(\.id) == ["completed"])
     }
 
@@ -223,7 +235,6 @@ struct PersistentStoreSeparationTests {
             solutionBoard: solutionValues,
             isGiven: puzzleValues.map { $0 != nil },
             mistakeLimit: nil,
-            errorMode: .manual,
             requiresGuessing: false
         )
     }

@@ -29,10 +29,10 @@ struct GameViewModelHintTests {
     /// 두 단정이 `freeHintAllowance` 값과 독립이어야 한다. 상수를 적어두면 지급량을 바꿀 때마다
     /// 이 테스트가 정책 변경을 회귀로 오보한다.
     @Test func openingHintConsumesExactlyOneFreeHintAndBlocksReopen() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.singleEmptyCellState()
         state.hintsUsed = GameState.freeHintAllowance - 1
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         #expect(model.hintCount == 1)
         #expect(model.canUseHint)
@@ -67,7 +67,7 @@ struct GameViewModelHintTests {
     /// 적어 둔 재현 조건이다. 미소모의 의미(오답을 지우면 힌트가 다시 동작한다 = 결론 C의
     /// 핵심 근거)도 같은 테스트에서 함께 확인한다.
     @Test func unavailableResolutionDoesNotConsumeHintAndRecoversAfterErase() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.state(emptyIndices: [2])
         // 마지막 빈 칸을 오답으로 채운다 → 빈 칸 0개 + 오답 1개 + 미완료.
         state.values[2] = state.solutionBoard[2] == 9 ? 1 : state.solutionBoard[2] + 1
@@ -76,7 +76,7 @@ struct GameViewModelHintTests {
         // 제한 없음 설정(REQUIREMENTS 04절)이 이 상태를 실제로 만든다.
         state.mistakeLimit = nil
         let model = GameViewModel(
-            initialState: state, progressRepository: repo, recordRepository: repo)
+            initialState: state, progressStore: repo, recordStore: repo)
         #expect(model.state.isCompleted == false)
         #expect(model.state.isFailed == false)
         #expect(model.state.values.contains(nil) == false)
@@ -108,9 +108,9 @@ struct GameViewModelHintTests {
 
     /// 정상적으로 시트가 열린 경우에는 "힌트 없음" 틱이 올라가지 않는다.
     @Test func successfulHintDoesNotRaiseUnavailableTick() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.singleEmptyCellState(), progressRepository: repo, recordRepository: repo)
+            initialState: Self.singleEmptyCellState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -121,9 +121,9 @@ struct GameViewModelHintTests {
 
     /// 해석 중 연속 탭은 두 번째 요청이 `isResolvingHint`에 막혀 소모가 1회로 유지된다.
     @Test func repeatedTapWhileResolvingConsumesOnlyOneHint() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.singleEmptyCellState(), progressRepository: repo, recordRepository: repo)
+            initialState: Self.singleEmptyCellState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         #expect(model.isResolvingHint)
@@ -140,10 +140,10 @@ struct GameViewModelHintTests {
 
     /// 해석 중 보드가 바뀌면(플레이어 입력) 결과를 폐기하고 소모하지 않는다.
     @Test func boardChangedDuringResolutionDiscardsResultWithoutConsuming() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [2]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         // 해석 중에는 시트가 아직 없으므로 입력이 허용된다. 이 입력이 요청 시점 보드를 무효화한다.
@@ -160,9 +160,9 @@ struct GameViewModelHintTests {
 
     /// 화면 이탈(`handleDisappear`) 후 결과가 도착해도 소모하지 않는다.
     @Test func cancelledHintResolutionDoesNotConsumeOrOpenSheet() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.singleEmptyCellState(), progressRepository: repo, recordRepository: repo)
+            initialState: Self.singleEmptyCellState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         // 취소 전에 실제 hint worker를 잡아 완료까지 기다린다.
@@ -183,10 +183,10 @@ struct GameViewModelHintTests {
     // MARK: - 시트가 열려 있는 동안의 차단
 
     @Test func openHintSheetBlocksBoardInputAndUndo() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.state(emptyIndices: [2, 3])
         state.selectedIndices = [3]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         // undo 스택을 하나 쌓아 둔다.
         model.handleNumberTap(number: model.state.solutionBoard[3])
@@ -213,9 +213,9 @@ struct GameViewModelHintTests {
 
     /// 시트를 닫으면 노란 강조가 사라진다. `dismissHint()`는 멱등이다.
     @Test func dismissClearsHintHighlightAndIsIdempotent() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.singleEmptyCellState(), progressRepository: repo, recordRepository: repo)
+            initialState: Self.singleEmptyCellState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -233,11 +233,11 @@ struct GameViewModelHintTests {
 
     /// 힌트 오픈은 선택만 비우고 숫자 강조는 유지한다.
     @Test func openingHintClearsSelectionButKeepsNumberHighlight() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.singleEmptyCellState()
         state.selectedIndices = [1]
         state.highlightedNumber = 3
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -250,9 +250,9 @@ struct GameViewModelHintTests {
 
     /// 논리 기법에는 근거 페이지가 있으므로 3페이지를 순서대로 지난다(5-1단계).
     @Test func sessionStartsOnPrinciplePageAndTransitionsBothWays() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.singleEmptyCellState(), progressRepository: repo, recordRepository: repo)
+            initialState: Self.singleEmptyCellState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -290,13 +290,13 @@ struct GameViewModelHintTests {
     /// 정답 공개 경로는 근거가 없으므로 2페이지로 흐른다.
     /// 근거 페이지를 건너뛰는 것이 뷰의 분기가 아니라 전이 규칙의 결과임을 고정한다.
     @Test func revealSessionSkipsEvidencePage() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.state(emptyIndices: [40, 41])
         // 오답을 하나 넣으면 논리 경로가 막히고 reveal로 강등된다.
         state.values[41] = state.solutionBoard[41] == 9 ? 1 : state.solutionBoard[41] + 1
         state.mistakeLimit = nil
         let model = GameViewModel(
-            initialState: state, progressRepository: repo, recordRepository: repo)
+            initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -316,9 +316,9 @@ struct GameViewModelHintTests {
 
     /// 세션이 대상과 근거를 역할별로 나눠 갖는다. 두 집합은 겹치지 않는다(대상 우선).
     @Test func hintHighlightSplitsTargetAndEvidence() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.singleEmptyCellState(), progressRepository: repo, recordRepository: repo)
+            initialState: Self.singleEmptyCellState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -340,10 +340,10 @@ struct GameViewModelHintTests {
 
     /// placement 기법: 연필 모드가 켜져 있어도 확정 숫자를 채운다.
     @Test func applyingPlacementFillsConfirmedValueEvenInPencilMode() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.singleEmptyCellState()
         state.inputMode = .pencil
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -368,11 +368,11 @@ struct GameViewModelHintTests {
 
     /// reveal fallback: 오답이 남은 보드에서는 정답 한 칸을 공개하고 적용하면 그 칸이 채워진다.
     @Test func applyingRevealFillsSolutionValue() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.state(emptyIndices: [2, 3])
         // 3번 칸에 오답을 남겨 논리 경로를 막는다(mistakeCount는 fixture로 직접 세팅).
         state.values[3] = state.solutionBoard[3] == 9 ? 1 : state.solutionBoard[3] + 1
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -392,10 +392,10 @@ struct GameViewModelHintTests {
     /// elimination 기법: 값을 채우지 않고 플레이어의 기존 메모에서 지정 후보만 지운다.
     /// elimination 기법 적용(5-2): 메모가 **있는** 칸은 지정 후보만 지우고, 값은 채우지 않는다.
     @Test func applyingEliminationRemovesFromExistingPencilMarks() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.xWingState()
         state.pencilMarks[50] = [4, 7]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -425,9 +425,9 @@ struct GameViewModelHintTests {
     /// 5-2: 메모가 **없는** 제거 대상 칸도 적용할 수 있다. 적용하면 그 칸의 유효 후보를 먼저
     /// 채운 뒤 지정 후보를 지운다(객관적 사실을 드러낼 뿐 플레이어 추론을 대신하지 않는다).
     @Test func applyingEliminationFillsEmptyCellWithCandidatesThenRemoves() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         // 어떤 칸에도 메모를 적지 않았다.
-        let model = GameViewModel(initialState: Self.xWingState(), progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: Self.xWingState(), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -471,10 +471,10 @@ struct GameViewModelHintTests {
     /// elimination 적용의 저장은 `dismissHint()` 한 곳이 소유한다.
     /// applyHintEliminations가 따로 저장하면 같은 행에 연속 2회 쓴다.
     @Test func applyingEliminationPersistsExactlyOnceThroughDismiss() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         var state = Self.xWingState()
         state.pencilMarks[50] = [4, 7]
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -499,9 +499,9 @@ struct GameViewModelHintTests {
     /// 사라지면 세션도 함께 사라지고, 일시적 teardown이면 복귀 시 그대로 다시 보인다).
     /// "세션 없는 강조가 살아나지 않는다"의 실질 보증은 아래 복원 정규화다.
     @Test func leavingScreenKeepsHintSessionAndRestoreClearsDanglingHighlight() async throws {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         let model = GameViewModel(
-            initialState: Self.state(emptyIndices: [40, 41]), progressRepository: repo, recordRepository: repo)
+            initialState: Self.state(emptyIndices: [40, 41]), progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -519,9 +519,9 @@ struct GameViewModelHintTests {
         #expect(saved.hintsUsed == 1)
         // 강조가 남은 GameState를 그대로 복원해도 normalizedRestoredState가 비운다.
         // 5-1단계 이후 이 경로는 **인메모리**다 — `GameStateSnapshot`에는 강조 필드가 없으므로
-        // 디스크를 거치면 강조가 애초에 실리지 않는다(FakeHintRepository는 GameState를 그대로 보관).
+        // 디스크를 거치면 강조가 애초에 실리지 않는다(FakeHintStore는 GameState를 그대로 보관).
         let restored = GameViewModel(
-            initialState: saved, progressRepository: FakeHintRepository(), recordRepository: FakeHintRepository())
+            initialState: saved, progressStore: FakeHintStore(), recordStore: FakeHintStore())
         #expect(restored.state.hintHighlight.isEmpty == true)
         #expect(restored.hintSession == nil)
         #expect(restored.state.hintsUsed == 1)
@@ -543,7 +543,7 @@ struct GameViewModelHintTests {
         restored.hintsUsed = GameState.freeHintAllowance
 
         let model = GameViewModel(
-            initialState: restored, progressRepository: FakeHintRepository(), recordRepository: FakeHintRepository())
+            initialState: restored, progressStore: FakeHintStore(), recordStore: FakeHintStore())
 
         #expect(model.state.hintHighlight.isEmpty == true)
         #expect(model.hintSession == nil)
@@ -561,8 +561,8 @@ struct GameViewModelHintTests {
     ///  잘못 지운 메모가 힌트를 오답으로 유도할 수 있다.)
     @Test func pencilMarksDoNotChangeTheResolution() async {
         let bare = GameViewModel(
-            initialState: Self.xWingState(), progressRepository: FakeHintRepository(),
-            recordRepository: FakeHintRepository())
+            initialState: Self.xWingState(), progressStore: FakeHintStore(),
+            recordStore: FakeHintStore())
         bare.requestHint()
         await bare.hintTask?.value
 
@@ -572,7 +572,7 @@ struct GameViewModelHintTests {
         annotated.pencilMarks[59] = [1, 2, 9]
         annotated.pencilMarks[0] = [3]
         let withMarks = GameViewModel(
-            initialState: annotated, progressRepository: FakeHintRepository(), recordRepository: FakeHintRepository())
+            initialState: annotated, progressStore: FakeHintStore(), recordStore: FakeHintStore())
         withMarks.requestHint()
         await withMarks.hintTask?.value
 
@@ -590,12 +590,12 @@ struct GameViewModelHintTests {
     /// 잔여 1개에서 시작해 소모 뒤 잔여 0·게이트 닫힘까지 함께 확인한다
     /// (지급량 상수와 독립적으로 성립하도록 `freeHintAllowance` 기준으로 단정한다).
     @Test func undoingAppliedHintDoesNotRefundTheHint() async {
-        let repo = FakeHintRepository()
+        let repo = FakeHintStore()
         // 빈 칸을 둘 남긴다. 하나만 남기면 적용이 판을 완료시켜 canUndo가 꺼지고
         // 검증하려는 "undo가 힌트를 환불하지 않는다"를 확인할 수 없다.
         var state = Self.state(emptyIndices: [40, 41])
         state.hintsUsed = GameState.freeHintAllowance - 1
-        let model = GameViewModel(initialState: state, progressRepository: repo, recordRepository: repo)
+        let model = GameViewModel(initialState: state, progressStore: repo, recordStore: repo)
 
         model.requestHint()
         await model.hintTask?.value
@@ -668,7 +668,7 @@ struct GameViewModelHintTests {
 
 /// 힌트 테스트용 저장소 스텁. 저장 호출만 기록한다.
 @MainActor
-private final class FakeHintRepository: GameProgressRepository, GameRecordRepository {
+private final class FakeHintStore: LocalGameProgressStore, LocalGameRecordStore {
     var savedStates: [GameState] = []
     var deletedPuzzleIDs: [String] = []
     var recordedStates: [CompletedGameRecord] = []

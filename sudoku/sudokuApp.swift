@@ -35,13 +35,13 @@ struct sudokuApp: App {
     var body: some Scene {
         WindowGroup {
             switch userDataStore.state {
-            case .ready(let userDataContainer):
+            case .ready(let localStores):
                 AppRootView(openPuzzleBankContainer: {
                     try PuzzleBankContainer.open(layout: .applicationSupport())
                 })
                 .environment(appSession)
                 .environment(appSettings)
-                .modelContainer(userDataContainer)
+                .localGameStores(localStores)
             case .failed:
                 UserDataUnavailableView(onRetry: userDataStore.retry)
                     .preferredColorScheme(appSettings.theme.preferredColorScheme)

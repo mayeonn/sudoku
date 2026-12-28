@@ -1,10 +1,9 @@
 // sudoku
 
-import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(LocalGameStores.self) private var localStores
     @Environment(AppSettings.self) private var settings
     @State private var viewModel = SettingsViewModel()
 
@@ -139,7 +138,7 @@ struct SettingsView: View {
                         viewModel.confirmErrorLimitChange(
                             to: requestedValue,
                             settings: settings,
-                            progressRepository: progressRepository
+                            progressStore: progressStore
                         )
                     },
                     secondaryButton: .cancel(Text("common.cancel"), action: viewModel.dismissAlert)
@@ -161,7 +160,7 @@ struct SettingsView: View {
                 viewModel.requestErrorLimitChange(
                     to: requestedValue,
                     settings: settings,
-                    progressRepository: progressRepository
+                    progressStore: progressStore
                 )
             }
         )
@@ -178,8 +177,8 @@ struct SettingsView: View {
         )
     }
 
-    private var progressRepository: SwiftDataGameProgressRepository {
-        SwiftDataGameProgressRepository(context: modelContext)
+    private var progressStore: any LocalGameProgressStore {
+        localStores.makeProgressStore()
     }
 
     private func sectionTitle(_ title: LocalizedStringKey) -> some View {
@@ -229,4 +228,5 @@ private struct SettingsRowLabel: View {
         SettingsView()
     }
     .environment(AppSettings.transient())
+    .localGameStores(.preview())
 }

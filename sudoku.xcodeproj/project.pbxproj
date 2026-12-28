@@ -197,9 +197,6 @@
 			);
 			mainGroup = F4C0806C30359F6700CDF91D;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (
-				F48FDC34303845DE00AFDD9D /* XCRemoteSwiftPackageReference "Alamofire" */,
-			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F4C0807630359F6800CDF91D /* Products */;
 			projectDirPath = "";
@@ -621,16 +618,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		F48FDC34303845DE00AFDD9D /* XCRemoteSwiftPackageReference "Alamofire" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Alamofire/Alamofire";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 5.12.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
 	};
 	rootObject = F4C0806D30359F6700CDF91D /* Project object */;
 }

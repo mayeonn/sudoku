@@ -1,12 +1,11 @@
 // GameFlowView.swift
 // sudoku
 
-import SwiftData
 import SwiftUI
 
 /// 탭 UI와 독립적으로 한 판을 표시하는 전체 화면 flow.
 struct GameFlowView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(LocalGameStores.self) private var localStores
     @Environment(AppSession.self) private var session
     @Environment(AppSettings.self) private var settings
     let activeGame: AppSession.ActiveGame
@@ -15,10 +14,9 @@ struct GameFlowView: View {
         NavigationStack {
             GameView(
                 initialState: activeGame.state,
-                progressRepository: SwiftDataGameProgressRepository(context: modelContext),
-                recordRepository: SwiftDataGameRecordRepository(context: modelContext),
+                progressStore: localStores.makeProgressStore(),
+                recordStore: localStores.makeRecordStore(),
                 numberHighlightEnabled: settings.numberHighlightEnabled,
-                userID: activeGame.userID,
                 onExit: session.dismissGame,
                 onStartNewGame: session.dismissGameRequestingNewGame
             )

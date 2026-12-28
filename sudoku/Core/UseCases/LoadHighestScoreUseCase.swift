@@ -3,7 +3,7 @@
 
 @MainActor
 struct LoadHighestScoreUseCase {
-    let repository: any GameRecordRepository
+    let repository: any LocalGameRecordStore
 
     func execute() throws -> Int? {
         RecordStatisticsCalculator.highestScore(records: try repository.fetchAll())
