@@ -19,5 +19,8 @@ struct MainTabView: View {
     MainTabView()
         .environment(AppSession())
         .environment(AppSettings())
-        .modelContainer(for: [PuzzleProgress.self, GameRecord.self], inMemory: true)
+        .modelContainer(
+            for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
+            inMemory: true
+        )
 }

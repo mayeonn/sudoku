@@ -21,8 +21,15 @@ struct GameView: View {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
-            try PuzzleGenerator.generate(difficulty: $0)
+        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> PlayablePuzzle = { difficulty in
+            let generated = try PuzzleGenerator.generate(difficulty: difficulty)
+            return PlayablePuzzle(
+                puzzle: generated.puzzle,
+                solution: generated.solution,
+                difficulty: generated.difficulty,
+                requiresGuessing: generated.analysis.requiresGuessing,
+                skeletonID: generated.skeletonID
+            )
         }
     ) {
         _viewModel = State(
@@ -250,6 +257,8 @@ struct GameView: View {
     let container = try! ModelContainer(
         for: PuzzleProgress.self,
         GameRecord.self,
+        PuzzleBankEntry.self,
+        PuzzleBankState.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true)
     )
     GameView(

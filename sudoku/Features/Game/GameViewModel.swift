@@ -5,6 +5,7 @@
 
 import Foundation
 import Observation
+import os
 
 @MainActor
 @Observable
@@ -57,7 +58,15 @@ final class GameViewModel {
     private(set) var loadState: LoadState = .loading
     private(set) var hintSession: HintSession?
     private(set) var isResolvingHint = false
-    @ObservationIgnored private var generationTask: Task<Void, Never>?
+    /// **가장 최근에 시작된** 퍼즐 생성 detached worker. 취소된 뒤에는 nil이다.
+    ///
+    /// getter가 internal인 것은 `hintTask`와 같은 이유의 의도적 노출이다(6-3a 리뷰 반영) —
+    /// 테스트가 `await model.generationTask?.value`로 **실제 worker 완료**를 기다린 뒤에야
+    /// 단정하고 반환할 수 있게 한다. 이 프로퍼티가 없으면 테스트는 임의 sleep으로 "충분히
+    /// 기다렸다"고 가정해야 하는데, 그 가정은 느린 CI 환경에서 깨지거나(false negative) 실제
+    /// 경합을 놓칠 수 있다(worker가 아직 안 끝났는데 통과). setter는 계속 private로 남겨
+    /// 생산 코드 쓰기 경로는 startIfNeeded/cancelGenerationAndSave 두 곳으로 제한한다.
+    @ObservationIgnored private(set) var generationTask: Task<Void, Never>?
     /// **가장 최근에 시작된** 힌트 해석 Task. 취소된 뒤에는 nil이다.
     ///
     /// 보관하는 이유(생산 코드 요구): 화면 이탈 시 취소해야 한다. 보관하지 않으면
@@ -80,10 +89,21 @@ final class GameViewModel {
     private let requestedDifficulty: Difficulty
     private let progressRepository: any GameProgressRepository
     private let recordRepository: any GameRecordRepository
-    private let errorMode: AppSettings.ErrorMode
+    private let gameErrorMode: GameErrorMode
     private let errorLimitEnabled: Bool
     private let userID: String?
-    private let puzzleFactory: @Sendable (Difficulty) throws -> GeneratedPuzzle
+    /// 뱅크에서 판을 서브하는 비동기 계약(6-3b). `ServePuzzleUseCase.execute`가 SwiftData
+    /// MainActor 격리 경계를 await해야 하므로 동기 계약을 유지할 수 없다(설계 토론에서 확인 —
+    /// MainActor 격리 호출을 동기 클로저에서 안전하게 블로킹으로 기다리는 방법이 Swift에 없다).
+    ///
+    /// 이 클로저 타입 자체는 `@MainActor`로 격리하지 **않는다** — 6-3a가 `generationTask`를
+    /// worker 자체(=factory를 직접 실행하는 `Task.detached`)로 만든 것은 "factory 실행이
+    /// MainActor를 점유하지 않는다"는 불변식을 지키기 위해서였고, `GameViewModelCancellationTests`가
+    /// `Thread.isMainThread`를 직접 관측해 이를 고정한다. factory를 `@MainActor`로 선언하면
+    /// 호출 자체가 MainActor로 hop되어 그 불변식이 깨진다. 대신 SwiftData가 필요한 실제
+    /// 구현(`HomeView`의 뱅크 팩토리)이 MainActor 격리 coordinator를 `await`하는 순간만 hop하고,
+    /// 그 바깥의 factory 호출 자체는 여전히 off-main worker에서 시작된다.
+    private let puzzleFactory: @Sendable (Difficulty) async throws -> PlayablePuzzle
     private let clock: @Sendable () -> Date
 
     init(
@@ -94,25 +114,28 @@ final class GameViewModel {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
-            try PuzzleGenerator.generate(difficulty: $0)
+        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> PlayablePuzzle = { difficulty in
+            let generated = try PuzzleGenerator.generate(difficulty: difficulty)
+            return PlayablePuzzle(
+                puzzle: generated.puzzle,
+                solution: generated.solution,
+                difficulty: generated.difficulty,
+                requiresGuessing: generated.analysis.requiresGuessing,
+                skeletonID: generated.skeletonID
+            )
         },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.requestedDifficulty = requestedDifficulty
         self.progressRepository = progressRepository
         self.recordRepository = recordRepository
-        self.errorMode = errorMode
+        self.gameErrorMode = GameErrorMode.from(errorMode)
         self.errorLimitEnabled = errorLimitEnabled
         self.userID = userID
         self.puzzleFactory = puzzleFactory
         self.clock = clock
         if let restoredState {
-            state = Self.normalizedRestoredState(
-                restoredState,
-                errorMode: errorMode,
-                errorLimitEnabled: errorLimitEnabled
-            )
+            state = Self.normalizedRestoredState(restoredState)
             loadState = .ready
         }
     }
@@ -190,36 +213,79 @@ final class GameViewModel {
             return
         }
         guard state == nil, loadState == .loading, generationTask == nil else { return }
-        generationTask = Task { [requestedDifficulty, puzzleFactory, errorLimitEnabled] in
+        let requested = requestedDifficulty
+        let factory = puzzleFactory
+        let errorMode = gameErrorMode
+        let signposter = SudokuPerformanceSignposts.signposter
+        let signpostID = signposter.makeSignpostID()
+        let gameStartInterval = signposter.beginInterval(
+            "GameStart",
+            id: signpostID,
+            "difficulty=\(requested.rawValue)"
+        )
+        // generationTask는 wrapper가 아니라 factory를 직접 실행하는 detached worker 자체다
+        // (6-3a 패턴 유지). `Task.detached`이므로 MainActor 문맥을 상속하지 않는다 — factory
+        // 타입 자체가 MainActor 격리가 아니므로(위 선언부 주석 참조) 이 안에서 `await factory(...)`를
+        // 호출해도 MainActor를 점유하지 않는다. `GameViewModelCancellationTests`가
+        // `Thread.isMainThread`로 이 불변식을 직접 고정한다. `ServePuzzleUseCase`처럼 내부에
+        // SwiftData 접근이 필요한 구현은 MainActor 격리 메서드를 await하는 순간만 hop한다
+        // (HomeView의 뱅크 팩토리 참고). 바깥에서 이 Task를 취소하면 실행 중인
+        // factory 호출까지 그대로 취소 신호를 받는다(factory 구현이 Task.checkCancellation()을
+        // 관찰하는 경우). 게시는 완료 후 MainActor.run으로만 hop하고, 그 안에서 취소를 다시
+        // 확인해 "취소를 무시하는 factory가 반환해도 화면을 떠난 뒤 상태가 갱신되지 않는다"는
+        // 회귀 가드를 유지한다.
+        generationTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Result<PlayablePuzzle, Error>
             do {
-                let requested = requestedDifficulty
-                let factory = puzzleFactory
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try factory(requested)
-                }.value
-                guard !Task.isCancelled else {
-                    generationTask = nil
-                    return
-                }
-                state = GameState(
-                    generatedPuzzle: result, requestedDifficulty: requested, mistakeLimit: errorLimitEnabled ? 3 : nil)
-                loadState = .ready
-                saveProgress()
-                generationTask = nil
-            } catch is CancellationError {
-                generationTask = nil
+                outcome = .success(try await factory(requested))
             } catch {
-                guard !Task.isCancelled else {
-                    generationTask = nil
-                    return
-                }
-                loadState = .failed("퍼즐을 생성하지 못했습니다.")
-                generationTask = nil
+                outcome = .failure(error)
             }
+            let instrumentationResult = await MainActor.run { () -> String in
+                guard let self else { return "discarded" }
+                // post-await 취소 가드(회귀 방지): 어떤 factory 구현이 취소를 무시하고
+                // 정상 반환하거나 던져도, 이 시점에 Task가 이미 취소됐으면 아무 상태도
+                // 게시하지 않는다. generationTask 슬롯 정리도 취소 경로에서는 하지 않는다 —
+                // cancelGenerationAndSave가 이미 슬롯을 nil로 만들었고, 여기서 다시 손대면
+                // 취소 직후 시작된 다음 generation의 슬롯을 지울 위험이 있다.
+                guard !Task.isCancelled else { return "cancelled" }
+                switch outcome {
+                case .success(let result):
+                    self.state = GameState(
+                        generatedPuzzle: result,
+                        requestedDifficulty: requested,
+                        mistakeLimit: self.errorLimitEnabled ? 3 : nil,
+                        errorMode: errorMode
+                    )
+                    self.loadState = .ready
+                    self.saveProgress()
+                    self.generationTask = nil
+                    return "ready"
+                case .failure(is CancellationError):
+                    self.generationTask = nil
+                    return "cancelled"
+                case .failure(is PuzzleBankUnavailableError):
+                    self.loadState = .failed("잠시 후 다시 시도해 주세요. 새 퍼즐을 준비하고 있습니다.")
+                    self.generationTask = nil
+                    return "unavailable"
+                case .failure:
+                    self.loadState = .failed("퍼즐을 생성하지 못했습니다.")
+                    self.generationTask = nil
+                    return "failed"
+                }
+            }
+            signposter.endInterval(
+                "GameStart",
+                gameStartInterval,
+                "result=\(instrumentationResult, privacy: .public)"
+            )
         }
     }
 
     func cancelGenerationAndSave() {
+        // generationTask는 이제 factory를 직접 실행하는 detached worker 자체이므로(6-3a),
+        // 이 cancel() 호출이 실제로 실행 중인 factory 호출에 취소 신호를 전달한다(이전 이중
+        // Task 래퍼 구조에서는 바깥 취소가 안쪽 Task.detached로 전파되지 않는 결함이 있었다).
         generationTask?.cancel()
         generationTask = nil
         // 화면을 떠나면 힌트 해석도 버린다. 취소된 Task의 결과가 도착해도
@@ -227,6 +293,9 @@ final class GameViewModel {
         // generationTask와 같은 관례로 참조까지 비운다(취소는 Task 자체에 남으므로 가드는
         // 그대로 동작한다). 비우는 근거는 "취소한 뒤에는 기다릴 요청이 없다"는 것뿐이다 —
         // hintTask가 non-nil이라고 해서 해석 중이라는 뜻은 아니다(아래 프로퍼티 주석 참조).
+        // hintTask는 generationTask와 같은 패턴으로(6-3a) HintEngine.resolve를 직접 실행하는
+        // detached task 자체이므로, 이 cancel()이 실행 중인 resolve 호출에 취소 신호를 그대로
+        // 전달한다.
         hintTask?.cancel()
         hintTask = nil
         isResolvingHint = false
@@ -369,6 +438,14 @@ final class GameViewModel {
 
     /// 힌트 요청. 솔버는 nonisolated 동기 API이므로 Solver.swift의 규약대로 Task.detached로 감싼다.
     /// 연속 탭은 `isResolvingHint`(해석 중)와 `hintSession != nil`(시트 열림)이 함께 막는다.
+    ///
+    /// `hintTask`는 기존 `Task<Void, Never>` 관측 계약(`await model.hintTask?.value`)을
+    /// 유지한다. generationTask와 같은 패턴으로(6-3a) wrapper와 별도 compute handle을 두지
+    /// 않고, `HintEngine.resolve`를 직접 실행하는 detached task 자체를 보관한다. 바깥에서
+    /// cancel()을 호출하면 실행 중인 resolve 호출이 그 신호를 그대로 받는다(resolve 내부의
+    /// Task.checkCancellation()이 관찰한다). `HintEngine.resolve`가 throwing이므로(6-3a)
+    /// CancellationError를 포함한 실패는 `finishHintResolution`에 전달하지 않는다
+    /// (post-await 취소 가드와 동치인 조기 반환).
     func requestHint() {
         guard canUseHint, let state else { return }
         isResolvingHint = true
@@ -376,11 +453,26 @@ final class GameViewModel {
         let values = state.values
         let isGiven = state.isGiven
         let solution = state.solutionBoard
-        hintTask = Task {
-            let resolution = await Task.detached(priority: .userInitiated) {
-                HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
-            }.value
-            finishHintResolution(resolution, requestedValues: values)
+        hintTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Result<HintResolution, Error>
+            do {
+                outcome = .success(try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution))
+            } catch {
+                outcome = .failure(error)
+            }
+            await MainActor.run {
+                guard let self else { return }
+                switch outcome {
+                case .success(let resolution):
+                    self.finishHintResolution(resolution, requestedValues: values)
+                case .failure:
+                    // CancellationError(또는 재전파된 다른 취소)는 결과를 게시하지 않는다.
+                    // finishHintResolution의 Task.isCancelled 가드와 동치이지만, 실패를
+                    // 세분화하지 않고 여기서 조기에 막아 취소 외의 오류도 조용히 폐기한다
+                    // (힌트 실패를 사용자 오류로 노출하지 않는다는 기존 계약).
+                    break
+                }
+            }
         }
     }
 
@@ -633,7 +725,7 @@ final class GameViewModel {
                 state.values[index] = number
                 state.pencilMarks[index] = []
                 removePencilMark(number, fromPeersOf: index, in: &state)
-                if errorMode == .immediate, state.solutionBoard[index] != number, oldValue != number {
+                if state.errorMode == .immediate, state.solutionBoard[index] != number, oldValue != number {
                     state.mistakeCount += 1
                     if errorLimitEnabled, let limit = state.mistakeLimit, state.mistakeCount >= limit {
                         state.mistakeCount = limit
@@ -642,7 +734,7 @@ final class GameViewModel {
                     }
                 }
             }
-            state.errorIndices = errorMode == .immediate ? recalculatedErrors(for: state) : []
+            state.errorIndices = state.errorMode == .immediate ? recalculatedErrors(for: state) : []
             if !state.isFailed, isCompleted(state) {
                 state.markCompleted(at: clock())
             } else if !state.isFailed, state.fixedMode.fixedNumber == number, isNumberCompleted(number, in: state) {
@@ -665,7 +757,7 @@ final class GameViewModel {
     }
 
     private func recalculatedErrors(for state: GameState) -> Set<Int> {
-        guard errorMode == .immediate else { return [] }
+        guard state.errorMode == .immediate else { return [] }
         return Set(
             (0..<81).filter {
                 guard let value = state.values[$0] else { return false }
@@ -769,11 +861,7 @@ final class GameViewModel {
         return String(format: "%02d:%02d", minutes, seconds)
     }
 
-    private static func normalizedRestoredState(
-        _ restoredState: GameState,
-        errorMode: AppSettings.ErrorMode,
-        errorLimitEnabled: Bool
-    ) -> GameState {
+    private static func normalizedRestoredState(_ restoredState: GameState) -> GameState {
         var normalized = restoredState
         // 힌트 강조는 열려 있는 시트 세션에 딸린 표시 상태다. 세션 없이 복원되면
         // 닫을 수 없는 강조가 남으므로 비운다(hintsUsed는 유지 → 소모는 되돌아가지 않는다).
@@ -783,16 +871,20 @@ final class GameViewModel {
         // 인메모리 공급자(테스트, 미래의 다른 복원 경로)에 대한 **입력 계약** 가드로 살아 있다.
         // 즉 지키는 대상이 "디스크 잔류물"에서 "인메모리 입력"으로 바뀌었다.
         normalized.hintHighlight = .empty
-        normalized.mistakeLimit = errorLimitEnabled ? (restoredState.mistakeLimit ?? 3) : nil
+        // mistakeLimit과 errorMode는 모두 판 시작 시점에 동결된다. 복원 당시의 앱 설정으로
+        // 어느 한쪽이라도 다시 계산하면 같은 판의 규칙이 재시작 전후로 달라진다.
         if !normalized.isCompleted,
-            errorLimitEnabled,
             let limit = normalized.mistakeLimit,
             normalized.mistakeCount >= limit
         {
             normalized.mistakeCount = limit
             normalized.isFailed = true
         }
-        if errorMode == .immediate {
+        // errorMode는 판에 동결된 값이므로(GameState 소유, 6-3b) 설정이 바뀌었다고 여기서
+        // 되돌린 상태의 errorMode를 현재 설정으로 덮지 않는다. errorIndices 재계산만
+        // **동결된 state.errorMode 기준**으로 다시 한다 — 이전에는 ViewModel의 별도 errorMode를
+        // 기준으로 재계산했으나, 그 소유가 사라졌으므로 state 자신의 값을 쓴다.
+        if normalized.errorMode == .immediate {
             normalized.errorIndices = Set(
                 (0..<81).filter {
                     guard let value = normalized.values[$0] else { return false }

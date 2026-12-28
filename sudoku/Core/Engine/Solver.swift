@@ -7,11 +7,15 @@
 // 내부 backtracking은 solve와 countSolutions에서 재사용하되,
 // nodeLimit으로 bounded되어 무한 실행을 방지한다.
 //
-// 공개 API:
-// - nextLogicalStep(board:) → SolveStep?  (5단계 힌트용 편의 API, 동일 board 재호출 시 동일 결과)
-// - solve(board:nodeLimit:) → (SolveResult, Board?)
-// - countSolutions(board:upTo:nodeLimit:) → SolutionCount
-// - analyzeDifficulty(board:nodeLimit:) → DifficultyAnalysis
+// 공개 API (모두 throwing, 6-3a):
+// - nextLogicalStep(board:) throws → SolveStep?  (5단계 힌트용 편의 API, 동일 board 재호출 시 동일 결과)
+// - solve(board:nodeLimit:) throws → (SolveResult, Board?)
+// - countSolutions(board:upTo:nodeLimit:) throws → SolutionCount
+// - analyzeDifficulty(board:nodeLimit:) throws → DifficultyAnalysis
+//
+// 취소: 각 API는 진입 즉시(사전 유효성 검사보다 먼저) Task.checkCancellation()을 호출하고,
+// bounded loop·재귀 노드 경계에도 RNG를 소비하지 않는 probe를 둔다. CancellationError는
+// searchExhausted나 nil 등 다른 결과로 변환하지 않고 그대로 전파한다.
 //
 // 실행 경계: 모든 API는 nonisolated 동기 함수. MainActor 호출자는 Task.detached로 감싸야 한다.
 
@@ -302,22 +306,29 @@ nonisolated enum Solver {
     /// 충돌(같은 행/열/박스 중복)이 있는 보드는 논리 단계를 산출하지 않고 nil을 반환한다.
     /// solve/countSolutions/analyzeDifficulty와 동일한 사전 유효성 정책을 공유해
     /// "모순 보드를 풀 수 있다"고 오보하지 않는다.
-    nonisolated static func nextLogicalStep(board: Board) -> SolveStep? {
+    ///
+    /// 취소(6-3a): 진입 즉시 취소를 확인한다(이미 취소된 Task라면 사전 유효성 검사보다 먼저
+    /// CancellationError를 던진다). 기법 탐색 경계에도 probe가 있다(SolvingState.findNextStep).
+    nonisolated static func nextLogicalStep(board: Board) throws -> SolveStep? {
+        try Task.checkCancellation()
         // 사전 유효성 검사: 이미 배치된 값의 충돌이 있으면 논리 단계 없음
         if !isConsistent(board: board) { return nil }
         var state = SolvingState(board: board)
-        return state.findNextStep()
+        return try state.findNextStep()
     }
 
     /// Backtracking으로 해를 찾는다.
     /// nodeLimit 내에서 완료되지 않으면 .searchExhausted를 반환한다.
-    nonisolated static func solve(board: Board, nodeLimit: Int = 100_000) -> (SolveResult, Board?) {
+    ///
+    /// 취소(6-3a): 진입 즉시 확인하고, backtracking 재귀 노드 경계에서도 확인한다.
+    nonisolated static func solve(board: Board, nodeLimit: Int = 100_000) throws -> (SolveResult, Board?) {
+        try Task.checkCancellation()
         // 사전 유효성 검사: 이미 배치된 값의 충돌 탐지
         if !isConsistent(board: board) { return (.unsolvable, nil) }
 
         var nodeCount = 0
         var solution: Board? = nil
-        let result = backtrack(board: board, nodeCount: &nodeCount, nodeLimit: nodeLimit, solution: &solution)
+        let result = try backtrack(board: board, nodeCount: &nodeCount, nodeLimit: nodeLimit, solution: &solution)
         switch result {
         case .found:
             return (.solved, solution)
@@ -330,13 +341,16 @@ nonisolated enum Solver {
 
     /// 해의 개수를 upTo까지 센다.
     /// exhausted: nodeLimit 도달 시 반환. 유일해로 간주하지 않는다.
-    nonisolated static func countSolutions(board: Board, upTo: Int = 2, nodeLimit: Int = 100_000) -> SolutionCount {
+    ///
+    /// 취소(6-3a): 진입 즉시 확인하고, 카운팅 재귀 노드 경계에서도 확인한다.
+    nonisolated static func countSolutions(board: Board, upTo: Int = 2, nodeLimit: Int = 100_000) throws -> SolutionCount {
+        try Task.checkCancellation()
         // 사전 유효성 검사: 이미 배치된 값의 충돌 탐지
         if !isConsistent(board: board) { return .zero }
 
         var nodeCount = 0
         var solutionCount = 0
-        countBacktrack(
+        try countBacktrack(
             board: board, upTo: upTo, found: &solutionCount,
             nodeCount: &nodeCount, nodeLimit: nodeLimit)
         if nodeCount >= nodeLimit && solutionCount < upTo {
@@ -393,7 +407,11 @@ nonisolated enum Solver {
 
     /// 논리 기법을 반복 적용하여 난이도를 분석한다.
     /// 8개 기법으로 완성하지 못하면 backtracking을 시도해 outcome을 결정한다.
-    nonisolated static func analyzeDifficulty(board: Board, nodeLimit: Int = 100_000) -> DifficultyAnalysis {
+    ///
+    /// 취소(6-3a): 진입 즉시 확인한다(사전 유효성 검사보다 먼저). while 루프는
+    /// findNextStep 호출 **전에** 매 반복 취소를 확인한다.
+    nonisolated static func analyzeDifficulty(board: Board, nodeLimit: Int = 100_000) throws -> DifficultyAnalysis {
+        try Task.checkCancellation()
         // 사전 유효성 검사
         if !isConsistent(board: board) {
             return DifficultyAnalysis(
@@ -408,7 +426,9 @@ nonisolated enum Solver {
         var state = SolvingState(board: board)
 
         // 논리 기법 반복 적용 (SolvingState 내부에서 후보 누적)
-        while let step = state.findNextStep() {
+        while true {
+            try Task.checkCancellation()
+            guard let step = try state.findNextStep() else { break }
             // apply가 실패(contradiction)하면 unsolvable로 판단
             if !state.apply(step: step) {
                 return DifficultyAnalysis(
@@ -435,7 +455,7 @@ nonisolated enum Solver {
         }
 
         // 미완성: backtracking으로 해 존재 여부 확인
-        let (solveResult, _) = solve(board: state.board, nodeLimit: nodeLimit)
+        let (solveResult, _) = try solve(board: state.board, nodeLimit: nodeLimit)
         let outcome: DifficultyAnalysisOutcome
         switch solveResult {
         case .solved:
@@ -485,12 +505,15 @@ nonisolated enum Solver {
 
     /// 단일 해를 찾는 backtracking.
     /// MRV(Minimum Remaining Values) 휴리스틱으로 빈 셀을 선택한다.
+    ///
+    /// 취소(6-3a): 재귀 노드 경계마다 확인한다. RNG를 소비하지 않으므로 결정성에 영향이 없다.
     private static func backtrack(
         board: Board,
         nodeCount: inout Int,
         nodeLimit: Int,
         solution: inout Board?
-    ) -> BacktrackResult {
+    ) throws -> BacktrackResult {
+        try Task.checkCancellation()
         nodeCount += 1
         if nodeCount > nodeLimit { return .exhausted }
 
@@ -521,7 +544,7 @@ nonisolated enum Solver {
         for value in candidates {
             var nextBoard = board
             nextBoard[row, col] = Cell(value: value, isGiven: false)
-            let result = backtrack(
+            let result = try backtrack(
                 board: nextBoard, nodeCount: &nodeCount,
                 nodeLimit: nodeLimit, solution: &solution)
             switch result {
@@ -534,13 +557,16 @@ nonisolated enum Solver {
     }
 
     /// 해 개수를 세는 backtracking. upTo에 도달하면 조기 종료.
+    ///
+    /// 취소(6-3a): 재귀 노드 경계마다 확인한다.
     private static func countBacktrack(
         board: Board,
         upTo: Int,
         found: inout Int,
         nodeCount: inout Int,
         nodeLimit: Int
-    ) {
+    ) throws {
+        try Task.checkCancellation()
         nodeCount += 1
         if nodeCount > nodeLimit { return }
         if found >= upTo { return }
@@ -575,7 +601,7 @@ nonisolated enum Solver {
             if nodeCount > nodeLimit { return }
             var nextBoard = board
             nextBoard[row, col] = Cell(value: value, isGiven: false)
-            countBacktrack(
+            try countBacktrack(
                 board: nextBoard, upTo: upTo, found: &found,
                 nodeCount: &nodeCount, nodeLimit: nodeLimit)
         }
@@ -670,15 +696,26 @@ private nonisolated struct SolvingState {
     // MARK: - 기법 탐색
 
     /// 우선순위 순서대로 8개 기법을 시도하여 첫 번째 유효한 step을 반환한다.
-    mutating func findNextStep() -> SolveStep? {
+    ///
+    /// 취소(6-3a): 각 기법 탐색 전에 확인한다. 8개 기법 모두 board.cells를 순회하는
+    /// bounded 루프이므로, 이 경계면 하나로 findNextStep 1회 호출의 취소 응답성이 충분하다.
+    mutating func findNextStep() throws -> SolveStep? {
         // 기법 우선순위: 가장 쉬운 것부터
+        try Task.checkCancellation()
         if let step = findNakedSingle() { return step }
+        try Task.checkCancellation()
         if let step = findHiddenSingle() { return step }
+        try Task.checkCancellation()
         if let step = findNakedPair() { return step }
+        try Task.checkCancellation()
         if let step = findHiddenPair() { return step }
+        try Task.checkCancellation()
         if let step = findPointingPair() { return step }
+        try Task.checkCancellation()
         if let step = findBoxLineReduction() { return step }
+        try Task.checkCancellation()
         if let step = findXWing() { return step }
+        try Task.checkCancellation()
         if let step = findSwordfish() { return step }
         return nil
     }

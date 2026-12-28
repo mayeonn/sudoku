@@ -773,7 +773,7 @@ struct GameViewModelTests {
         #expect(repo.recordedStates.count == 1)
     }
 
-    @Test func restoredStateNormalizesCurrentErrorSettings() {
+    @Test func restoredStatePreservesFrozenErrorSettings() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
@@ -787,8 +787,9 @@ struct GameViewModelTests {
             errorLimitEnabled: false
         )
 
-        #expect(model.state?.errorIndices.isEmpty == true)
-        #expect(model.state?.mistakeLimit == nil)
+        #expect(model.state?.errorMode == .immediate)
+        #expect(model.state?.errorIndices == [2])
+        #expect(model.state?.mistakeLimit == 3)
     }
 
     @Test func restoredStateRecalculatesImmediateErrors() {
@@ -806,10 +807,10 @@ struct GameViewModelTests {
         )
 
         #expect(model.state?.errorIndices == [2])
-        #expect(model.state?.mistakeLimit == 3)
+        #expect(model.state?.mistakeLimit == nil)
     }
 
-    @Test func restoredStateAtEnabledMistakeLimitBecomesFailedAndDeletesProgress() {
+    @Test func restoredStateWithDisabledMistakeLimitStaysUnlimited() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
@@ -825,10 +826,11 @@ struct GameViewModelTests {
         )
         model.startIfNeeded()
 
-        #expect(model.state?.mistakeCount == 3)
-        #expect(model.state?.isFailed == true)
+        #expect(model.state?.mistakeCount == 4)
+        #expect(model.state?.mistakeLimit == nil)
+        #expect(model.state?.isFailed == false)
         #expect(model.state?.errorIndices == [2])
-        #expect(repo.deletedPuzzleIDs == ["fixture"])
+        #expect(repo.deletedPuzzleIDs.isEmpty)
     }
 
     @Test func modeChangesAreSaved() {
@@ -899,7 +901,7 @@ struct GameViewModelTests {
         #expect(stateAfterRetry.hasRecordedCompletion == true)
         #expect(repo.recordedScores == [ScoreCalculator.score(for: restoredState)])
         #expect(repo.recordedScores[0] > 0)
-        #expect(repo.deletedPuzzleIDs == [restoredState.puzzleID])
+        #expect(repo.deletedPuzzleIDs == [restoredState.attemptID])
     }
 
     @Test func restoredCompletedProgressRetriesRecordThenDeletes() {
@@ -976,7 +978,7 @@ struct GameViewModelTests {
         finalizer.execute(state: checkpoint, userID: "user")
 
         #expect(repo.recordedStates.count == 1)
-        #expect(repo.deletedPuzzleIDs == [state.puzzleID])
+        #expect(repo.deletedPuzzleIDs == [state.attemptID])
     }
 
     @Test func failedGameDeleteFailureRemainsRetryableWithoutCompletionRecord() throws {
@@ -995,7 +997,7 @@ struct GameViewModelTests {
         finalizer.execute(state: checkpoint, userID: "user")
 
         #expect(repo.recordedStates.isEmpty)
-        #expect(repo.deletedPuzzleIDs == [state.puzzleID])
+        #expect(repo.deletedPuzzleIDs == [state.attemptID])
     }
 
     @Test func terminalCheckpointFailurePreventsRecordAndDelete() {
@@ -1042,24 +1044,22 @@ struct GameViewModelTests {
             progressRepository: repo, recordRepository: repo,
             puzzleFactory: { difficulty in
                 factoryStarted.signal()
-                releaseFactory.wait()
-                return GeneratedPuzzle(
+                // MainActor 문맥을 상속하는 일반 Task에서 직접 await하므로(6-3b), 여기서
+                // 동기 블로킹 wait()를 쓰면 MainActor 자체가 멈춰 아래 cancelGenerationAndSave()와
+                // releaseFactory.signal() 호출도 실행되지 못하고 교착한다. 비차단 waitAsync()로
+                // MainActor를 점유하지 않고 신호를 기다린다.
+                try await releaseFactory.waitAsync()
+                return PlayablePuzzle(
                     puzzle: Board(cells: factoryPuzzleBoard),
                     solution: Board(cells: factorySolutionBoard),
                     difficulty: difficulty,
-                    analysis: DifficultyAnalysis(
-                        difficulty: difficulty,
-                        techniqueCounts: [:],
-                        totalSteps: 0,
-                        highestTechnique: nil,
-                        outcome: .solvedLogically
-                    )
+                    requiresGuessing: false
                 )
             }
         )
 
         model.startIfNeeded()
-        await factoryStarted.waitAsync()
+        try await factoryStarted.waitAsync()
         model.cancelGenerationAndSave()
         releaseFactory.signal()
         try await Task.sleep(nanoseconds: 50_000_000)
@@ -1101,9 +1101,9 @@ struct GameViewModelTests {
         snapshot.hintsUsed = -1
         #expect(snapshot.restoreState() == nil)
 
-        // 현재 포맷 버전은 4다. 알 수 없는 상위 버전은 거부한다.
+        // 현재 포맷 버전은 5다. 알 수 없는 상위 버전은 거부한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
-        snapshot.version = 5
+        snapshot.version = 6
         #expect(snapshot.restoreState() == nil)
 
         // 정규화를 거치지 않은 v2 인메모리 값도 거부한다. `restorableVersions = [4]`가
@@ -1113,84 +1113,18 @@ struct GameViewModelTests {
         #expect(snapshot.restoreState() == nil)
     }
 
-    /// **v2 → v3 정규화(5-1단계).** 디스크에 남아 있는 실제 데이터는 전부 `hintTargetIndices`
-    /// 키를 포함한 v2 payload다. v3에서 그 키를 포맷에서 제거했으므로, 남아 있는 키를 관대하게
-    /// 무시하고 정상 복원되는지를 원시 JSON으로 고정한다. 이 경로가 깨지면
-    /// `GameProgressRepository.latestProgress()`가 진행 중 퍼즐 행을 삭제한다.
-    ///
-    /// 산문("KeyedDecodingContainer는 대응 프로퍼티가 없는 키를 무시한다")에 의존하지 않고
-    /// 실제 payload로 확인한다. 5단계의 v1 정규화 테스트와 같은 방식이다.
-    @Test func snapshotIgnoresLegacyHintHighlightKeyAndNormalizesToV3() throws {
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
-        var payload = try #require(
-            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
-        )
-        // v2 디스크 데이터를 재현한다: 버전 2 + 제거된 키가 남아 있음(범위 밖 값 포함).
-        payload["version"] = 2
-        payload["hintTargetIndices"] = [2, 81, -1]
-
-        let decoded = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: try JSONSerialization.data(withJSONObject: payload)
-        )
-
-        #expect(decoded.version == 4)
-        let restored = try #require(decoded.restoreState())
-        // 강조는 실리지 않는다. 범위 밖 값 때문에 진행이 버려지지도 않는다.
-        #expect(restored.hintHighlight.isEmpty)
-        #expect(restored.puzzleID == decoded.puzzleID)
-        #expect(restored.values[2] == nil)
-    }
-
     /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
-    @Test func snapshotEncodesVersion4WithoutHintHighlightKey() throws {
+    @Test func snapshotEncodesVersion5WithoutHintHighlightKey() throws {
         let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
         let payload = try #require(
             try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         )
-        #expect(payload["version"] as? Int == 4)
+        #expect(payload["version"] as? Int == 5)
         #expect(payload["hintTargetIndices"] == nil)
         // 왕복이 성립한다.
         let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
-        #expect(decoded.version == 4)
+        #expect(decoded.version == 5)
         #expect(decoded.restoreState() != nil)
-    }
-
-    @Test func snapshotMigratesLegacyRemainingHintCountToUsedCount() throws {
-        // v1은 hintCount에 "남은 무료 힌트 수"를 저장했다(기본 1).
-        var state = Self.state(emptyIndices: [2])
-        state.hintsUsed = 0
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: state))
-        var payload = try #require(
-            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
-        )
-        payload["hintsUsed"] = nil
-        payload["version"] = 1
-
-        // 남은 1개 = 아직 안 씀
-        payload["hintCount"] = 1
-        var migrated = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: try JSONSerialization.data(withJSONObject: payload)
-        )
-        // v1은 1 → 2 → 3으로 **두 홉을 이어** 적용된다. 이 단정이 그 연쇄를 값으로 확인하는
-        // 유일한 지점이다(각 홉을 따로 검증할 관측 지점이 없다).
-        #expect(migrated.version == 4)
-        #expect(migrated.hintsUsed == 0)
-        // 잔여값은 현재 지급량에서 파생되므로 `freeHintAllowance` 기준으로 단정한다.
-        // v1 해석에 쓰이는 지급량(legacyV1FreeHintAllowance = 1)은 동결 상수이고
-        // 위 hintsUsed 단정이 그 마이그레이션을 직접 고정한다.
-        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance)
-
-        // 남은 0개 = 이미 1개 씀
-        payload["hintCount"] = 0
-        migrated = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: try JSONSerialization.data(withJSONObject: payload)
-        )
-        #expect(migrated.version == 4)
-        #expect(migrated.hintsUsed == 1)
-        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance - 1)
     }
 
     @Test func snapshotPreservesUnknownFutureVersionSoItIsRejected() throws {
@@ -1199,7 +1133,7 @@ struct GameViewModelTests {
         var payload = try #require(
             try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
         )
-        payload["version"] = 5
+        payload["version"] = 6
 
         let decoded = try JSONDecoder().decode(
             GameStateSnapshot.self,
@@ -1207,7 +1141,7 @@ struct GameViewModelTests {
         )
 
         // 상위 버전을 현재 버전으로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
-        #expect(decoded.version == 5)
+        #expect(decoded.version == 6)
         #expect(decoded.restoreState() == nil)
     }
 
@@ -1246,52 +1180,6 @@ struct GameViewModelTests {
         #expect(repo.recordedStates.first?.completedAt == completedAt)
     }
 
-    @Test func legacyCompletedSnapshotUsesUpdatedAtFallbackButMalformedV4DoesNot() throws {
-        let fallback = Date(timeIntervalSince1970: 22_222)
-        var completed = Self.state(emptyIndices: [2])
-        completed.values[2] = completed.solutionBoard[2]
-        completed.markCompleted(at: Date(timeIntervalSince1970: 11_111))
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: completed))
-        var payload = try #require(try JSONSerialization.jsonObject(with: baseline) as? [String: Any])
-        payload["completedAt"] = nil
-
-        payload["version"] = 3
-        let legacyData = try JSONSerialization.data(withJSONObject: payload)
-        #expect(try GameStateSnapshot.restoreState(from: legacyData, legacyUpdatedAt: fallback)?.completedAt == fallback)
-
-        payload["version"] = 4
-        let malformedV4 = try JSONSerialization.data(withJSONObject: payload)
-        #expect(try GameStateSnapshot.restoreState(from: malformedV4, legacyUpdatedAt: fallback) == nil)
-    }
-
-    @Test func activeLegacySnapshotUsesActualCompletionClockInsteadOfUpdatedAt() throws {
-        let updatedAt = Date(timeIntervalSince1970: 10_000)
-        let completionClock = Date(timeIntervalSince1970: 20_000)
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
-        var payload = try #require(try JSONSerialization.jsonObject(with: baseline) as? [String: Any])
-        payload["version"] = 3
-        payload["completedAt"] = nil
-        let restored = try #require(
-            try GameStateSnapshot.restoreState(
-                from: JSONSerialization.data(withJSONObject: payload),
-                legacyUpdatedAt: updatedAt
-            )
-        )
-        let repo = FakeGameProgressRepository()
-        let model = GameViewModel(
-            restoredState: restored,
-            progressRepository: repo,
-            recordRepository: repo,
-            clock: { completionClock }
-        )
-
-        model.handleTap(index: 2)
-        model.handleNumberTap(number: 3)
-
-        #expect(model.state?.completedAt == completionClock)
-        #expect(model.state?.completedAt != updatedAt)
-    }
-
     @Test func snapshotRejectsCompletedAndFailedAtTheSameTime() {
         var completed = Self.state(emptyIndices: [2])
         completed.values[2] = completed.solutionBoard[2]
@@ -1317,7 +1205,7 @@ struct GameViewModelTests {
 
         let records = try container.mainContext.fetch(FetchDescriptor<GameRecord>())
         #expect(records.count == 1)
-        #expect(records.first?.id == "user:fixture")
+        #expect(records.first?.id == "fixture")
     }
 
     @Test func latestProgressSkipsCleanupRowsAndReturnsOlderValidProgress() throws {
@@ -1327,6 +1215,7 @@ struct GameViewModelTests {
         let encoder = JSONEncoder()
 
         var validState = Self.state(emptyIndices: [2])
+        validState.attemptID = "attempt-valid"
         validState.puzzleID = "valid"
         let validProgress = PuzzleProgress(
             state: validState,
@@ -1335,6 +1224,7 @@ struct GameViewModelTests {
         validProgress.updatedAt = Date(timeIntervalSince1970: 100)
 
         var failedState = Self.state(emptyIndices: [2])
+        failedState.attemptID = "attempt-failed"
         failedState.puzzleID = "failed"
         failedState.isFailed = true
         let failedProgress = PuzzleProgress(
@@ -1344,6 +1234,7 @@ struct GameViewModelTests {
         failedProgress.updatedAt = Date(timeIntervalSince1970: 200)
 
         var completedState = Self.state(emptyIndices: [2])
+        completedState.attemptID = "attempt-completed"
         completedState.puzzleID = "completed"
         completedState.values[2] = completedState.solutionBoard[2]
         completedState.markCompleted(at: Date(timeIntervalSince1970: 150))
@@ -1354,6 +1245,7 @@ struct GameViewModelTests {
         completedProgress.updatedAt = Date(timeIntervalSince1970: 250)
 
         var corruptState = Self.state(emptyIndices: [2])
+        corruptState.attemptID = "attempt-corrupt"
         corruptState.puzzleID = "corrupt"
         let corruptProgress = PuzzleProgress(state: corruptState, snapshotData: Data([0]))
         corruptProgress.updatedAt = Date(timeIntervalSince1970: 300)
@@ -1376,7 +1268,8 @@ struct GameViewModelTests {
         let solution = solvedValues()
         let puzzle = solution.enumerated().map { emptyIndices.contains($0.offset) ? nil : Optional($0.element) }
         return GameState(
-            puzzleID: "fixture",
+            attemptID: "fixture",
+            puzzleID: "puzzle-fixture",
             requestedDifficulty: .easy,
             difficulty: .easy,
             puzzleBoard: puzzle,
@@ -1429,11 +1322,11 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
         savedStates.append(state)
     }
 
-    func deleteProgress(puzzleID: String) throws {
+    func deleteProgress(attemptID: String) throws {
         if let deleteProgressError {
             throw deleteProgressError
         }
-        deletedPuzzleIDs.append(puzzleID)
+        deletedPuzzleIDs.append(attemptID)
     }
 
     func save(_ record: CompletedGameRecord) throws {
@@ -1451,6 +1344,14 @@ private enum TestRepositoryError: Error {
     case forced
 }
 
+/// 테스트 전용 타임아웃 오류. 취소 전파 회귀로 신호가 영원히 오지 않을 때, 테스트를
+/// 900초 상한까지 매달아 두는 대신 즉시 실패시킨다(GameViewModelCancellationTests의
+/// 동명 목적을 가진 SignalTimeoutError와 같은 패턴).
+private struct AsyncSemaphoreTimeoutError: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
 private final class AsyncSemaphore: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
 
@@ -1458,13 +1359,27 @@ private final class AsyncSemaphore: @unchecked Sendable {
         semaphore.signal()
     }
 
-    func wait() {
-        self.semaphore.wait()
+    /// 신호가 올 때까지 현재 스레드를 막는다(off-main 컨텍스트 전용). 회귀로 신호가
+    /// 영원히 오지 않으면 bounded timeout 후 fatalError로 멈춰, 900초 watchdog까지
+    /// 매달리는 대신 즉시 원인을 드러낸다. 이 메서드는 CPU-bound factory 클로저 안에서
+    /// 동기적으로 호출되어 throw를 전파할 수 없으므로(non-throwing factory 시그니처),
+    /// SignalTimeoutError를 throw하는 대신 fatalError로 실패를 알린다.
+    func wait(timeoutSeconds: TimeInterval = 10) {
+        guard semaphore.wait(timeout: .now() + timeoutSeconds) == .success else {
+            fatalError("AsyncSemaphore.wait timed out after \(timeoutSeconds)s — 취소 전파 회귀 가능성")
+        }
     }
 
-    func waitAsync() async {
-        await Task.detached {
-            self.semaphore.wait()
-        }.value
+    /// MainActor를 막지 않는 비차단 대기. bounded timeout 내에 신호가 오지 않으면 throw한다.
+    func waitAsync(timeoutSeconds: TimeInterval = 10) async throws {
+        let didSignal = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = self.semaphore.wait(timeout: .now() + timeoutSeconds)
+                continuation.resume(returning: result == .success)
+            }
+        }
+        guard didSignal else {
+            throw AsyncSemaphoreTimeoutError(message: "신호를 \(timeoutSeconds)초 안에 받지 못했다(타임아웃)")
+        }
     }
 }

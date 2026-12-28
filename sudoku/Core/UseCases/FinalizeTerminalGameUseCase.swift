@@ -44,7 +44,7 @@ struct FinalizeTerminalGameUseCase {
                 try recordRepository.save(record)
                 terminalState.hasRecordedCompletion = true
             }
-            try progressRepository.deleteProgress(puzzleID: terminalState.puzzleID)
+            try progressRepository.deleteProgress(attemptID: terminalState.attemptID)
         } catch {
             // 기록 실패면 false인 체크포인트를 유지한다. 기록 후 삭제 실패면 true로 갱신해
             // 다음 재시도가 완료 기록을 건너뛰고 삭제부터 이어가게 한다. true 저장까지 실패해도
