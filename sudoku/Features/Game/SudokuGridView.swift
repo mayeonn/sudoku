@@ -32,6 +32,9 @@ struct SudokuGridView: View {
     /// 확정 숫자가 있는 셀에서는 표시하지 않는다.
     let pencilMarks: [Set<Int>]
 
+    var rejectedIndices: Set<Int> = []
+    var rejectionTick: Int = 0
+
     // MARK: 콜백(index-only)
 
     /// 셀 탭 시 해당 셀의 flat index를 전달한다.
@@ -89,6 +92,10 @@ struct SudokuGridView: View {
             let (row, column) = (index / 9, index % 9)
             cellView(index: index, cellSize: cellSize)
                 .frame(width: cellSize, height: cellSize)
+                .modifier(RejectedCellShake(
+                    tick: rejectionTick,
+                    isRejected: rejectedIndices.contains(index)
+                ))
                 .offset(
                     x: CGFloat(column) * cellSize,
                     y: CGFloat(row) * cellSize
@@ -115,7 +122,7 @@ struct SudokuGridView: View {
         if let value = values[index] {
             Text("\(value)")
                 // Dynamic Type에 맞춰 셀 크기에 비례하는 상대 폰트 사용.
-                .font(.system(size: cellSize * 0.6, weight: isGiven[index] ? .bold : .regular))
+                .font(.system(size: cellSize * 0.6, weight: .regular))
                 .foregroundStyle(numberColor(index: index))
                 .minimumScaleFactor(0.5)
         } else if !pencilMarks[index].isEmpty {
@@ -253,6 +260,31 @@ struct SudokuGridView: View {
             return .red
         }
         return isGiven[index] ? .primary : .accentColor
+    }
+}
+
+// Each cell consumes only new events targeting it; mounting a grid never replays an old event.
+private struct RejectedCellShake: ViewModifier {
+    let tick: Int
+    let isRejected: Bool
+    @State private var animationTick = 0
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: animationTick) { view, offset in
+                view.offset(x: offset)
+            } keyframes: { _ in
+                LinearKeyframe(4, duration: 0.04)
+                LinearKeyframe(-4, duration: 0.06)
+                LinearKeyframe(3, duration: 0.06)
+                LinearKeyframe(-3, duration: 0.06)
+                LinearKeyframe(0, duration: 0.04)
+            }
+            .onChange(of: tick) { _, _ in
+                if isRejected {
+                    animationTick += 1
+                }
+            }
     }
 }
 

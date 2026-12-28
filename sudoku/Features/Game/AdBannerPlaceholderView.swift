@@ -25,6 +25,7 @@ struct AdBannerPlaceholderView: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             )
+            .ignoresSafeArea(edges: .bottom)
     }
 }
 

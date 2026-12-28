@@ -27,6 +27,7 @@ final class GameInputUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
         app.launch()
 
         // 홈 → 게임 화면 진입.

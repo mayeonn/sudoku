@@ -12,5 +12,5 @@ final class AppSettings {
 
     enum Language { case korean, english }
     enum Theme { case light, dark, system }
-    enum ErrorMode { case immediate, manual }
+    enum ErrorMode: Equatable { case immediate, manual }
 }

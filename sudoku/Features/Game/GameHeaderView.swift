@@ -35,7 +35,8 @@ struct GameHeaderView: View {
             headerItem(title: "시간", value: elapsedTimeText)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.top, 0)
+        .padding(.bottom, 8)
     }
 
     /// 제한이 있으면 "2/3", 없으면 "2"로 표시한다.
