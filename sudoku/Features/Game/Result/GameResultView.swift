@@ -38,7 +38,7 @@ struct GameResultView: View {
                         Text("result.finalScore")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        Text("score.value \(finalScore)")
+                        Text(String(localized: "score.value \(finalScore)"))
                             .font(.largeTitle.bold().monospacedDigit())
                             .foregroundStyle(AppPalette.accent)
                             .accessibilityIdentifier("game_result_score")

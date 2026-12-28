@@ -1234,6 +1234,7 @@ struct GameViewModelTests {
         let container = try ModelContainer(for: PuzzleProgress.self, GameRecord.self, configurations: configuration)
         let repository = SwiftDataGameRecordRepository(context: container.mainContext)
         var state = Self.state(emptyIndices: [2])
+        state.skeletonID = "skeleton-fixture"
         state.values[2] = 3
         state.isCompleted = true
         state.completedAt = Date(timeIntervalSince1970: 1_000)
@@ -1245,6 +1246,8 @@ struct GameViewModelTests {
         let records = try container.mainContext.fetch(FetchDescriptor<GameRecord>())
         #expect(records.count == 1)
         #expect(records.first?.id == "fixture")
+        #expect(records.first?.skeletonID == "skeleton-fixture")
+        #expect(try repository.fetchAll().first?.skeletonID == "skeleton-fixture")
     }
 
     @Test func latestProgressSkipsCleanupRowsAndReturnsOlderValidProgress() throws {

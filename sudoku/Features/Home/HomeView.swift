@@ -291,7 +291,7 @@ struct HomeView: View {
     .environment(AppSession())
     .environment(AppSettings.transient())
     .modelContainer(
-        for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
+        for: UserDataContainer.models,
         inMemory: true
     )
 }

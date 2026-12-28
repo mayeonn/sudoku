@@ -4,9 +4,8 @@
 // 뱅크 항목의 영속 조회·갱신(6-3b). 정책(쿨다운·상한·직렬 claim)은 UseCase가 소유하고
 // 이 타입은 SwiftData 접근만 담당한다.
 //
-// 전용 ModelContext를 쓴다(9-2절 합의): claim 실패 rollback이 진행·기록 등 다른 미저장
-// 변경을 되돌리지 않게 한다. 같은 컨테이너의 격리된 트랜잭션으로 해석하며 별도 스토어
-// 파일은 아니다.
+// `PuzzleBankContainer`의 전용 store·ModelContext를 쓴다(v1 launch scope 6.1): claim 실패
+// rollback과 store 손상·폐기가 `UserDataContainer`의 진행·기록에 닿지 않는다.
 
 import Foundation
 import SwiftData

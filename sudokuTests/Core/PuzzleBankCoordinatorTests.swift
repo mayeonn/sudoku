@@ -12,7 +12,7 @@ struct PuzzleBankCoordinatorTests {
         let release = PuzzleBankAsyncSignal()
         let probe = PuzzleBankRefillProbe()
         let coordinator = PuzzleBankCoordinator(
-            container: try makeContainer(),
+            container: try PuzzleBankContainer.inMemory(),
             refillOperation: { await Self.runRefill(probe: probe, release: release) }
         )
 
@@ -40,7 +40,7 @@ struct PuzzleBankCoordinatorTests {
     }
 
     @Test func backgroundDuringServeDoesNotRestartRefillUntilActiveAgain() async throws {
-        let container = try makeContainer()
+        let container = try PuzzleBankContainer.inMemory()
         try insertServablePuzzle(into: container)
         let release = PuzzleBankAsyncSignal()
         let probe = PuzzleBankRefillProbe()
@@ -96,13 +96,6 @@ struct PuzzleBankCoordinatorTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         throw PuzzleBankCoordinatorTestError.timeout
-    }
-
-    private func makeContainer() throws -> ModelContainer {
-        try ModelContainer(
-            for: PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
     }
 
     private func insertServablePuzzle(into container: ModelContainer) throws {

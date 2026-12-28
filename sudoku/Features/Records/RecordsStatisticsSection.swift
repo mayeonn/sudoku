@@ -64,7 +64,7 @@ struct RecordsStatisticsSection: View {
                 Text("records.statistics.completedGames")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text("records.statistics.completionCount \(statistics.completionCount)")
+                Text(String(localized: "records.statistics.completionCount \(statistics.completionCount)"))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .contentTransition(.numericText())
             }

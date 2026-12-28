@@ -63,8 +63,8 @@ final class GameViewModel {
     private(set) var gameplayFeedback = GameplayFeedbackEvent()
     /// 힌트를 열 수 없었음을 알리는 틱. 보드가 꽉 차 공개할 빈 칸조차 없을 때
     /// (`unavailable`) 증가한다. 이 경로는 힌트를 소모하지 않으므로 툴바 버튼이 계속
-    /// 활성인데 시트도 강조도 없어 버튼이 고장난 것처럼 보인다. 이 틱은 아이콘 애니메이션만
-    /// 구동하고, 햅틱은 gameplayFeedback 채널로 발행한다.
+    /// 활성인데 시트도 강조도 없다. View는 이 틱으로 아이콘 애니메이션과 힌트가 차감되지
+    /// 않았음을 알리는 중립 토스트를 함께 구동하고, 햅틱은 gameplayFeedback 채널로 발행한다.
     ///
     /// 경합 폐기(해석 중 플레이어 입력으로 결과를 버린 경우)에서는 울리지 않는다 —
     /// 그 경로는 플레이어 자신의 입력이 원인이고 그 입력이 이미 피드백을 주므로,
@@ -410,12 +410,8 @@ final class GameViewModel {
     }
 
     /// "적용" 버튼을 누를 수 있는지.
-    /// 후보 제거 기법은 플레이어가 적어둔 메모에서 지울 것이 있을 때만 적용할 수 있다.
-    /// pencilMarks에 의존하는 파생값이므로 중간 표시 타입을 만들지 않고 계산 프로퍼티로 둔다.
-    /// 5-2: 후보 제거 기법도 **항상 적용 가능**하다. 메모가 비어 있으면 적용 시 그 칸의 유효
-    /// 후보를 먼저 깔고 지운다(객관적 사실을 드러내는 것이지 플레이어 추론을 대신하지 않는다).
-    /// 유효 후보 집합이 비어 있을 수는 없으므로(제거 대상 칸은 정의상 그 값을 후보로 가졌다)
-    /// elimination 경로는 조건 없이 true다.
+    /// 후보 제거 기법도 항상 적용 가능하다. 메모가 비어 있으면 적용 시 그 칸의 유효 후보를
+    /// 먼저 채우고 제거한다. 제거 대상 칸은 정의상 제거 값이 후보이므로 조건 없이 true다.
     var canApplyHint: Bool {
         guard let session = hintSession, isPlayable else { return false }
         switch session.resolution {
@@ -435,14 +431,11 @@ final class GameViewModel {
         hintSession?.resolution.candidatePreview ?? [:]
     }
 
-    /// "적용". 기법 종류에 따라 하는 일이 다르다(REQUIREMENTS 05절 미결 항목 결론).
+    /// "적용". 기법 종류에 따라 하는 일이 다르다.
     /// - 값을 채우는 기법(Naked/Hidden Single)과 정답 공개: 해당 칸에 확정 숫자를 입력한다.
-    /// - 후보만 제거하는 기법: 값을 채우지 않고 플레이어의 메모에서 지정 후보만 지운다.
-    ///   없는 메모를 새로 만들지 않는다 — 힌트가 플레이어의 메모 전략을 대신 세우지 않는다는 뜻이다.
-    /// 두 적용 경로 모두 "실제로 보드가 바뀌었는지"를 반환하고, 바뀌지 않았으면 시트를
-    /// **닫지 않는다.** 힌트는 시트가 열리는 순간 이미 소모됐으므로(결론 E), 적용이 조용히
-    /// 아무것도 하지 않은 채 시트까지 닫히면 플레이어는 무료 힌트 1개를 잃고 근거 화면도
-    /// 잃는다. 시트가 남아 있으면 최소한 다시 읽고 직접 입력할 수 있다.
+    /// - 후보 제거 기법: 메모가 비어 있는 대상 칸은 현재 유효 후보를 먼저 채우고, 모든 대상
+    ///   칸에서 지정 후보를 제거한다. 메모 채움과 제거는 하나의 BoardEdit로 되돌린다.
+    /// 두 적용 경로 모두 실제로 보드가 바뀌었을 때만 시트를 닫는다.
     func handleHintApply() {
         guard let session = hintSession, canApplyHint else { return }
         let applied: Bool
@@ -480,7 +473,7 @@ final class GameViewModel {
         // 해석 중 보드가 바뀌면(플레이어 입력·undo) 결과를 폐기하고 힌트를 소모하지 않는다.
         guard state.values == requestedValues else { return }
         // 공개할 빈 칸조차 없으면 보여줄 것이 없으므로 소모하지 않는다.
-        // 무반응으로 끝나지 않도록 틱만 올린다(위 hintUnavailableTick 주석 참조).
+        // 아이콘·중립 토스트·햅틱을 구동하도록 틱과 의미 피드백을 발행한다.
         guard resolution != .unavailable else {
             hintUnavailableTick += 1
             emitGameplayFeedback(.invalidAction)

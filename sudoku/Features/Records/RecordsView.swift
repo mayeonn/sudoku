@@ -73,7 +73,7 @@ struct RecordsView: View {
 #Preview("기록") {
     RecordsView()
         .modelContainer(
-            for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
+            for: UserDataContainer.models,
             inMemory: true
         )
 }

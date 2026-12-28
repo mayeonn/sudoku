@@ -22,7 +22,10 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
     /// 판의 identity(attemptID). 완료 기록의 멱등 키.
     /// 필드명은 `id`로 유지한다 — `Identifiable` 준수와 기존 참조(Records 화면)를 그대로 둔다.
     let id: String
+    /// 이번 판에 실제로 제공된 변형 보드의 안정 식별자.
     let puzzleID: String
+    /// 변형 전 canonical 골격 식별자. fixture처럼 뱅크 밖에서 만든 판은 nil일 수 있다.
+    let skeletonID: String?
     let difficulty: Difficulty
     let elapsedSeconds: Int
     let mistakeCount: Int
@@ -45,6 +48,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         guard state.isCompleted, !state.isFailed, let completedAt = state.completedAt else { return nil }
         id = state.attemptID
         puzzleID = state.puzzleID
+        skeletonID = state.skeletonID
         difficulty = state.difficulty
         elapsedSeconds = state.elapsedSeconds
         mistakeCount = state.mistakeCount
@@ -59,7 +63,8 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
     }
 
     init(
-        id: String, puzzleID: String, difficulty: Difficulty, elapsedSeconds: Int,
+        id: String, puzzleID: String, skeletonID: String? = nil,
+        difficulty: Difficulty, elapsedSeconds: Int,
         mistakeCount: Int, hintsUsed: Int, completedAt: Date, requiresGuessing: Bool,
         userID: String?, score: Int,
         errorMode: GameErrorMode = .immediate,
@@ -68,6 +73,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
     ) {
         self.id = id
         self.puzzleID = puzzleID
+        self.skeletonID = skeletonID
         self.difficulty = difficulty
         self.elapsedSeconds = elapsedSeconds
         self.mistakeCount = mistakeCount
@@ -94,6 +100,8 @@ final class GameRecord {
     /// attemptID. `state.attemptID`를 그대로 쓴다.
     @Attribute(.unique) var id: String
     var puzzleID: String
+    /// canonical 골격은 여러 attempt가 공유할 수 있으므로 unique가 아니다.
+    var skeletonID: String?
     var difficultyRaw: Int
     var elapsedSeconds: Int
     var mistakeCount: Int
@@ -109,6 +117,7 @@ final class GameRecord {
     init(record: CompletedGameRecord) {
         id = record.id
         puzzleID = record.puzzleID
+        skeletonID = record.skeletonID
         difficultyRaw = record.difficulty.rawValue
         elapsedSeconds = record.elapsedSeconds
         mistakeCount = record.mistakeCount
@@ -135,6 +144,7 @@ final class GameRecord {
         return CompletedGameRecord(
             id: id,
             puzzleID: puzzleID,
+            skeletonID: skeletonID,
             difficulty: difficulty,
             elapsedSeconds: elapsedSeconds,
             mistakeCount: mistakeCount,

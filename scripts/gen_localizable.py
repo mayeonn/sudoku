@@ -179,6 +179,18 @@ SIMPLE["bank.error.setupFailed"] = {
     "ja": "パズルを準備できませんでした。もう一度お試しください。",
 }
 
+# --- Storage ---
+SIMPLE["storage.userData.unavailable.title"] = {
+    "en": "Can't Open Saved Data",
+    "ko": "저장된 데이터를 열 수 없습니다",
+    "ja": "保存データを開けません",
+}
+SIMPLE["storage.userData.unavailable.message"] = {
+    "en": "Your games and records haven't been deleted. Free up storage on your iPhone or restart the app, then try again.",
+    "ko": "진행 중인 게임과 기록은 삭제되지 않았습니다. iPhone 저장 공간을 확보하거나 앱을 다시 실행한 뒤 다시 시도해 주세요.",
+    "ja": "ゲームの進行状況と記録は削除されていません。iPhoneの空き容量を確保するか、アプリを再起動してからもう一度お試しください。",
+}
+
 # --- Records ---
 SIMPLE["records.title"] = {"en": "My Records", "ko": "내 기록", "ja": "記録"}
 SIMPLE["records.difficulty"] = {"en": "Difficulty", "ko": "난이도", "ja": "難易度"}

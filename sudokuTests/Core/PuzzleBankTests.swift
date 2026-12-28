@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct PuzzleBankTests {
     @Test func bundledDocumentImportsIdempotentlyAndRejectsWholeCorruptDocument() throws {
-        let container = try makeContainer()
+        let container = try PuzzleBankContainer.inMemory()
         let document = makeBundle()
 
         try PuzzleBankImporter.importIfNeeded(bundle: document, context: container.mainContext)
@@ -101,7 +101,7 @@ struct PuzzleBankTests {
     }
 
     @Test func missingEntryCannotBeClaimedAndFifthClaimDeletesStoredPayload() throws {
-        let container = try makeContainer()
+        let container = try PuzzleBankContainer.inMemory()
         let repository = SwiftDataPuzzleBankRepository(context: container.mainContext)
         #expect(try repository.claim(skeletonID: "missing") == false)
 
@@ -126,7 +126,7 @@ struct PuzzleBankTests {
     }
 
     @Test func samePuzzleCanHaveIndependentAttemptProgressAndRecords() throws {
-        let container = try makeContainer()
+        let container = try UserDataContainer.inMemory()
         let progress = SwiftDataGameProgressRepository(context: container.mainContext)
         var first = makeState(attemptID: "attempt-a")
         let second = makeState(attemptID: "attempt-b")
@@ -143,13 +143,14 @@ struct PuzzleBankTests {
         let record = try #require(CompletedGameRecord(state: first, userID: "user", score: 10))
         #expect(record.id == first.attemptID)
         #expect(record.puzzleID == first.puzzleID)
+        #expect(record.skeletonID == first.skeletonID)
         #expect(record.errorMode == .manual)
         #expect(record.mistakeLimit == nil)
         #expect(record.scoreFormulaVersion == .v3)
     }
 
     @Test func stagingProgressCoalescesBeforeUpdatingContextAndExplicitFlushIsImmediate() async throws {
-        let container = try makeContainer()
+        let container = try UserDataContainer.inMemory()
         let repository = SwiftDataGameProgressRepository(
             context: container.mainContext,
             stagingDelayNanoseconds: 0
@@ -172,7 +173,7 @@ struct PuzzleBankTests {
     }
 
     @Test func replacingActiveProgressKeepsTerminalRowsAndRemovesEveryOlderActiveRow() throws {
-        let container = try makeContainer()
+        let container = try UserDataContainer.inMemory()
         let repository = SwiftDataGameProgressRepository(context: container.mainContext)
         let first = makeState(attemptID: "active-a")
         let second = makeState(attemptID: "active-b")
@@ -203,13 +204,6 @@ struct PuzzleBankTests {
         #expect(try await useCase.execute() == 0)
         #expect(repository.existsCallCount == RefillPuzzleBankUseCase.maxConsecutiveRejections)
         #expect(repository.insertCallCount == 0)
-    }
-
-    private func makeContainer() throws -> ModelContainer {
-        try ModelContainer(
-            for: PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
     }
 
     private func makeBundle() -> PuzzleBankBundleDocument {
