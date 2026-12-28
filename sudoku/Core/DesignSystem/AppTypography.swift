@@ -8,6 +8,4 @@ enum AppTypography {
     static let primaryAction = Font.title3.weight(.semibold)
     static let sectionTitle = Font.headline
     static let metadata = Font.footnote.weight(.medium)
-    static let toolIcon = Font.title3.weight(.medium)
-    static let toolLabel = Font.caption2.weight(.medium)
 }

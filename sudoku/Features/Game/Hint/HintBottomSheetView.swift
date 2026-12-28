@@ -36,6 +36,10 @@ struct HintBottomSheetView: View {
     var onApply: () -> Void = {}
     var onDismiss: () -> Void = {}
 
+    /// 문안 크기(표시용). 시트 내부는 iPad에서도 compact 폭으로 보고되므로, 화면 폭 등급은
+    /// 시트를 띄우는 상위가 판단해 넘긴다.
+    var typography: HintTypography = .compact
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
@@ -62,17 +66,17 @@ struct HintBottomSheetView: View {
         switch page {
         case .principle:
             Text(principle)
-                .font(.body)
+                .font(typography.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hint_principle")
         case .evidence:
             Text(HintTechniqueCopy.evidence(for: resolution))
-                .font(.body)
+                .font(typography.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hint_evidence")
         case .conclusion:
             Text(HintTechniqueCopy.conclusion(for: resolution))
-                .font(.body)
+                .font(typography.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hint_conclusion")
             Text(
@@ -80,7 +84,7 @@ struct HintBottomSheetView: View {
                     ? HintTechniqueCopy.applyDescription(for: resolution)
                     : HintTechniqueCopy.applyUnavailableNote()
             )
-            .font(.footnote)
+            .font(typography.note)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -116,6 +120,7 @@ struct HintBottomSheetView: View {
                 .accessibilityIdentifier("hint_next")
             }
         }
+        .controlSize(typography.controlSize)
     }
 
     // MARK: - 구성 요소
@@ -123,12 +128,12 @@ struct HintBottomSheetView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.headline)
+                .font(typography.title)
                 .accessibilityIdentifier("hint_title")
             Spacer(minLength: 8)
             Button(action: onDismiss) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
+                    .font(typography.dismissIcon)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
@@ -158,6 +163,25 @@ struct HintBottomSheetView: View {
             return HintTechniqueCopy.revealPrinciple()
         }
     }
+}
+
+// MARK: - Typography
+
+/// 폭 등급별 힌트 문안 크기. compact는 기존 iPhone 시트 크기 그대로이고, regular(iPad)는 큰 화면에서
+/// 작아 보이지 않도록 제목·보조 문구·버튼을 키운다. 시스템 텍스트 스타일이라 Dynamic Type 비율은 유지된다.
+struct HintTypography {
+    let title: Font
+    let body: Font
+    let note: Font
+    let dismissIcon: Font
+    let controlSize: ControlSize
+
+    static let compact = HintTypography(
+        title: .headline, body: .body, note: .footnote, dismissIcon: .title3, controlSize: .regular
+    )
+    static let regular = HintTypography(
+        title: .title3.weight(.semibold), body: .body, note: .callout, dismissIcon: .title2, controlSize: .large
+    )
 }
 
 // MARK: - Preview

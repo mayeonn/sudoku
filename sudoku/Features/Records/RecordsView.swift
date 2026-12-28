@@ -46,6 +46,7 @@ struct RecordsView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("records_difficulty_picker")
+            .readableContentWidth()
             .padding(.horizontal, AppStyle.screenPadding)
             .padding(.vertical, 10)
 
