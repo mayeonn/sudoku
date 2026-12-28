@@ -12,7 +12,7 @@ struct PuzzleBankTests {
 
         try PuzzleBankImporter.importIfNeeded(bundle: document, context: container.mainContext)
         try PuzzleBankImporter.importIfNeeded(bundle: document, context: container.mainContext)
-        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 75)
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 30)
 
         var corrupt = document
         corrupt.entries[1].skeletonID = corrupt.entries[0].skeletonID
@@ -22,7 +22,7 @@ struct PuzzleBankTests {
         } catch let error as PuzzleBankImportError {
             #expect(error == .duplicateSkeletonID(corrupt.entries[0].skeletonID))
         }
-        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 75)
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 30)
 
         var mismatched = document
         mismatched.entries[0].puzzle.replaceSubrange(
@@ -35,7 +35,13 @@ struct PuzzleBankTests {
         } catch let error as PuzzleBankImportError {
             #expect(error == .existingEntryMismatch(mismatched.entries[0].skeletonID))
         }
-        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 75)
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 30)
+
+        let deleted = try #require(container.mainContext.fetch(FetchDescriptor<PuzzleBankEntry>()).first)
+        container.mainContext.delete(deleted)
+        try container.mainContext.save()
+        try PuzzleBankImporter.importIfNeeded(bundle: document, context: container.mainContext)
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 29)
     }
 
     @Test func checkedInBundleHasExpectedShape() throws {
@@ -45,26 +51,26 @@ struct PuzzleBankTests {
             from: Data(contentsOf: url)
         )
         #expect(document.schemaVersion == PuzzleBankBundleDocument.currentSchemaVersion)
-        #expect(document.entries.count == 75)
+        #expect(document.entries.count == 30)
         for difficulty in Difficulty.allCases {
-            #expect(document.entries.count(where: { $0.difficultyRaw == difficulty.rawValue }) == 25)
+            #expect(document.entries.count(where: { $0.difficultyRaw == difficulty.rawValue }) == 10)
         }
-        #expect(Set(document.entries.map(\.skeletonID)).count == 75)
+        #expect(Set(document.entries.map(\.skeletonID)).count == 30)
         #expect(document.entries.allSatisfy { $0.decodedPuzzleValues() != nil })
         #expect(document.entries.allSatisfy { $0.decodedSolutionValues() != nil })
     }
 
-    @Test func serveEnforcesGlobalCooldownAndFiveUseLifetime() throws {
+    @Test func serveExcludesRecentSevenAndDeletesOnFifthClaim() throws {
         let repository = TrackingServeRepository(
-            entries: (0..<20).map { makeEntry(id: "s-\($0)") }
+            entries: (0..<10).map { makeEntry(id: "s-\($0)") }
         )
         let useCase = ServePuzzleUseCase(repository: repository, rng: { ZeroRNG() })
         var servedIDs: [String] = []
 
-        for _ in 0..<100 {
+        for _ in 0..<50 {
             let outcome = try useCase.execute(difficulty: .easy)
             guard case .served(let generated) = outcome else {
-                Issue.record("20개 골격은 최근 15판 쿨다운을 지키며 100회를 공급해야 한다")
+                Issue.record("10개 골격은 최근 7개 제외를 지키며 각 5회 공급되어야 한다")
                 return
             }
             let id = try #require(generated.skeletonID)
@@ -73,19 +79,39 @@ struct PuzzleBankTests {
         }
 
         #expect(try useCase.execute(difficulty: .easy) == .temporarilyUnavailable)
-        #expect(repository.entries.allSatisfy { $0.useCount == PuzzleBankEntry.lifetimeReuseLimit })
-        #expect(try repository.currentMaxOrdinal() == 100)
+        #expect(repository.entries.isEmpty)
+        #expect(repository.claimCounts.values.allSatisfy { $0 == PuzzleBankEntry.lifetimeReuseLimit })
+        #expect(repository.lastOrdinal == 50)
     }
 
-    @Test func missingOrExhaustedEntryCannotBeMarkedServed() throws {
+    @Test func serveChoosesOnlyWithinThreeOldestEligibleEntries() throws {
+        let entries = (0..<6).map { index in
+            let entry = makeEntry(id: "s-\(index)")
+            entry.lastServedOrdinal = index + 1
+            return entry
+        }
+        let repository = TrackingServeRepository(entries: entries)
+        let outcome = try ServePuzzleUseCase(repository: repository).execute(difficulty: .easy)
+        guard case .served(let generated) = outcome else {
+            Issue.record("공급 가능한 후보가 있어야 한다")
+            return
+        }
+        let id = try #require(generated.skeletonID)
+        #expect(["s-0", "s-1", "s-2"].contains(id))
+    }
+
+    @Test func missingEntryCannotBeClaimedAndFifthClaimDeletesStoredPayload() throws {
         let container = try makeContainer()
         let repository = SwiftDataPuzzleBankRepository(context: container.mainContext)
-        #expect(try repository.markServed(skeletonID: "missing", newOrdinal: 1) == false)
+        #expect(try repository.claim(skeletonID: "missing") == false)
 
-        let exhausted = makeEntry(id: "done", useCount: PuzzleBankEntry.lifetimeReuseLimit)
-        try repository.insert(exhausted)
-        #expect(try repository.markServed(skeletonID: "done", newOrdinal: 1) == false)
-        #expect(exhausted.lastServedOrdinal == nil)
+        let finalUse = makeEntry(id: "final", useCount: PuzzleBankEntry.lifetimeReuseLimit - 1)
+        try repository.insert(finalUse)
+        #expect(try repository.claim(skeletonID: "final"))
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<PuzzleBankEntry>()) == 0)
+        let state = try #require(container.mainContext.fetch(FetchDescriptor<PuzzleBankState>()).first)
+        #expect(state.lastServedOrdinal == 1)
+        #expect(state.recentSkeletonIDs == ["final"])
     }
 
     @Test func claimStorageFailureIsPropagatedAndNeverReturnsPuzzle() {
@@ -120,42 +146,6 @@ struct PuzzleBankTests {
         #expect(record.errorMode == .manual)
         #expect(record.mistakeLimit == nil)
         #expect(record.scoreFormulaVersion == .v1)
-        #expect(record.isConditionKnown)
-    }
-
-    @Test func legacyProgressRewritePreservesAttemptAndRecomputesPuzzleHash() throws {
-        let container = try makeContainer()
-        let repository = SwiftDataGameProgressRepository(context: container.mainContext)
-        let state = makeState(attemptID: "unused-new-attempt")
-        var snapshot = GameStateSnapshot(state: state)
-        snapshot.version = 4
-        snapshot.puzzleID = "legacy-attempt"
-        let row = PuzzleProgress(state: state, snapshotData: try JSONEncoder().encode(snapshot))
-        row.id = "legacy-attempt"
-        row.puzzleID = "legacy-attempt"
-        container.mainContext.insert(row)
-        try container.mainContext.save()
-
-        let restored = try #require(
-            try repository.loadProgresses(legacyErrorMode: .manual).active
-        )
-        let expectedPuzzleID = BoardIdentity.sha256Hex(
-            of: Board(cells: Self.puzzleValues.map { Cell(value: $0, isGiven: $0 != nil) })
-        )
-        #expect(restored.attemptID == "legacy-attempt")
-        #expect(restored.puzzleID == expectedPuzzleID)
-        #expect(restored.errorMode == .manual)
-
-        let rewritten = try #require(
-            try container.mainContext.fetch(FetchDescriptor<PuzzleProgress>()).first
-        )
-        #expect(rewritten.id == "legacy-attempt")
-        #expect(rewritten.puzzleID == expectedPuzzleID)
-        let rewrittenSnapshot = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: rewritten.snapshotData
-        )
-        #expect(rewrittenSnapshot.version == 5)
     }
 
     @Test func refillStopsAfterBoundedConsecutiveRejections() async throws {
@@ -174,7 +164,7 @@ struct PuzzleBankTests {
 
     private func makeContainer() throws -> ModelContainer {
         try ModelContainer(
-            for: PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self,
+            for: PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
     }
@@ -184,7 +174,7 @@ struct PuzzleBankTests {
         let solution = Self.solutionValues.map(String.init).joined()
         var entries: [PuzzleBankBundleEntry] = []
         for difficulty in Difficulty.allCases {
-            for index in 0..<25 {
+            for index in 0..<10 {
                 entries.append(
                     PuzzleBankBundleEntry(
                         skeletonID: "\(difficulty.rawValue)-\(index)",
@@ -260,6 +250,9 @@ private enum PuzzleBankTestError: Error {
 @MainActor
 private final class TrackingServeRepository: PuzzleBankRepository {
     var entries: [PuzzleBankEntry]
+    var recentIDs: [String] = []
+    var lastOrdinal = 0
+    var claimCounts: [String: Int] = [:]
 
     init(entries: [PuzzleBankEntry]) { self.entries = entries }
 
@@ -267,14 +260,15 @@ private final class TrackingServeRepository: PuzzleBankRepository {
         entries.count { $0.difficultyRaw == difficulty.rawValue && $0.isActive }
     }
 
-    func claimableCandidates(difficulty: Difficulty, cooldownFloor: Int) throws -> [PuzzleBankEntry] {
+    func recentSkeletonIDs() throws -> [String] { recentIDs }
+
+    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry] {
         entries
             .filter {
                 $0.difficultyRaw == difficulty.rawValue && $0.isActive
-                    && ($0.lastServedOrdinal == nil || $0.lastServedOrdinal! < cooldownFloor)
+                    && !excludingSkeletonIDs.contains($0.skeletonID)
             }
             .sorted {
-                if $0.useCount != $1.useCount { return $0.useCount < $1.useCount }
                 let lhsOrdinal = $0.lastServedOrdinal ?? Int.min
                 let rhsOrdinal = $1.lastServedOrdinal ?? Int.min
                 if lhsOrdinal != rhsOrdinal { return lhsOrdinal < rhsOrdinal }
@@ -282,18 +276,26 @@ private final class TrackingServeRepository: PuzzleBankRepository {
             }
     }
 
-    func currentMaxOrdinal() throws -> Int {
-        entries.compactMap(\.lastServedOrdinal).max() ?? 0
-    }
-
     func insert(_ entry: PuzzleBankEntry) throws { entries.append(entry) }
 
-    func markServed(skeletonID: String, newOrdinal: Int) throws -> Bool {
-        guard let entry = entries.first(where: { $0.skeletonID == skeletonID }), entry.isActive else {
+    func claim(skeletonID: String) throws -> Bool {
+        guard let index = entries.firstIndex(where: { $0.skeletonID == skeletonID }),
+            entries[index].isActive
+        else {
             return false
         }
+        let entry = entries[index]
+        lastOrdinal += 1
         entry.useCount += 1
-        entry.lastServedOrdinal = newOrdinal
+        entry.lastServedOrdinal = lastOrdinal
+        claimCounts[skeletonID, default: 0] += 1
+        recentIDs.append(skeletonID)
+        if recentIDs.count > PuzzleBankEntry.cooldownWindow {
+            recentIDs.removeFirst(recentIDs.count - PuzzleBankEntry.cooldownWindow)
+        }
+        if entry.useCount == PuzzleBankEntry.lifetimeReuseLimit {
+            entries.remove(at: index)
+        }
         return true
     }
 
@@ -309,12 +311,12 @@ private final class FailingClaimRepository: PuzzleBankRepository {
     init(candidate: PuzzleBankEntry) { self.candidate = candidate }
 
     func activeCount(difficulty: Difficulty) throws -> Int { 1 }
-    func claimableCandidates(difficulty: Difficulty, cooldownFloor: Int) throws -> [PuzzleBankEntry] {
+    func recentSkeletonIDs() throws -> [String] { [] }
+    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry] {
         [candidate]
     }
-    func currentMaxOrdinal() throws -> Int { 0 }
     func insert(_ entry: PuzzleBankEntry) throws {}
-    func markServed(skeletonID: String, newOrdinal: Int) throws -> Bool {
+    func claim(skeletonID: String) throws -> Bool {
         throw PuzzleBankTestError.forced
     }
     func exists(skeletonID: String) throws -> Bool { true }
@@ -326,12 +328,12 @@ private final class RejectingRefillRepository: PuzzleBankRepository {
     var insertCallCount = 0
 
     func activeCount(difficulty: Difficulty) throws -> Int {
-        difficulty == .easy ? 19 : PuzzleBankEntry.targetActiveCount
+        difficulty == .easy ? 9 : PuzzleBankEntry.targetActiveCount
     }
-    func claimableCandidates(difficulty: Difficulty, cooldownFloor: Int) throws -> [PuzzleBankEntry] { [] }
-    func currentMaxOrdinal() throws -> Int { 0 }
+    func recentSkeletonIDs() throws -> [String] { [] }
+    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry] { [] }
     func insert(_ entry: PuzzleBankEntry) throws { insertCallCount += 1 }
-    func markServed(skeletonID: String, newOrdinal: Int) throws -> Bool { false }
+    func claim(skeletonID: String) throws -> Bool { false }
     func exists(skeletonID: String) throws -> Bool {
         existsCallCount += 1
         return true

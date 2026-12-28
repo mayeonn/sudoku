@@ -135,5 +135,8 @@ struct RecordsView: View {
 
 #Preview {
     RecordsView()
-        .modelContainer(for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self], inMemory: true)
+        .modelContainer(
+            for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
+            inMemory: true
+        )
 }

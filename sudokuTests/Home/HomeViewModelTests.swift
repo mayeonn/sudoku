@@ -43,8 +43,7 @@ struct HomeViewModelTests {
         viewModel.start(
             progressRepository: progressRepository,
             recordRepository: recordRepository,
-            userID: nil,
-            legacyErrorMode: .immediate
+            userID: nil
         )
 
         #expect(progressRepository.loadCallCount == 2)
@@ -63,8 +62,7 @@ struct HomeViewModelTests {
         viewModel.start(
             progressRepository: progressRepository,
             recordRepository: recordRepository,
-            userID: nil,
-            legacyErrorMode: .immediate
+            userID: nil
         )
         #expect(viewModel.restorableProgress?.puzzleID == "active")
 
@@ -116,7 +114,7 @@ private final class FakeHomeProgressRepository: GameProgressRepository {
         self.restored = restored
     }
 
-    func loadProgresses(legacyErrorMode: GameErrorMode) throws -> RestoredGameProgresses {
+    func loadProgresses() throws -> RestoredGameProgresses {
         loadCallCount += 1
         if let loadError { throw loadError }
         return restored

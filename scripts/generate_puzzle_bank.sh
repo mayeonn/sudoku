@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # generate_puzzle_bank.sh
 #
-# 6-3b 오프라인 하네스 실행기. 엔진 소스 파일과 generate_puzzle_bank.swift를 함께
+# 6-3c 오프라인 하네스 실행기. 엔진 소스 파일과 puzzle_bank_harness/main.swift를 함께
 # `swiftc -O`로 컴파일해 실행하고, sudoku/Resources/PuzzleBank.json을 재생성한다.
 #
 # Debug 유닛 테스트의 900초 상한을 피하려고 이 생성은 항상 앱 빌드/테스트 파이프라인

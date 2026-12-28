@@ -102,7 +102,7 @@ final class GameViewModel {
     /// 호출 자체가 MainActor로 hop되어 그 불변식이 깨진다. 대신 SwiftData가 필요한 실제
     /// 구현(`HomeView`의 뱅크 팩토리)이 MainActor 격리 coordinator를 `await`하는 순간만 hop하고,
     /// 그 바깥의 factory 호출 자체는 여전히 off-main worker에서 시작된다.
-    private let puzzleFactory: @Sendable (Difficulty) async throws -> GeneratedPuzzle
+    private let puzzleFactory: @Sendable (Difficulty) async throws -> PlayablePuzzle
     private let clock: @Sendable () -> Date
 
     init(
@@ -113,8 +113,15 @@ final class GameViewModel {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> GeneratedPuzzle = {
-            try PuzzleGenerator.generate(difficulty: $0)
+        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> PlayablePuzzle = { difficulty in
+            let generated = try PuzzleGenerator.generate(difficulty: difficulty)
+            return PlayablePuzzle(
+                puzzle: generated.puzzle,
+                solution: generated.solution,
+                difficulty: generated.difficulty,
+                requiresGuessing: generated.analysis.requiresGuessing,
+                skeletonID: generated.skeletonID
+            )
         },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -220,7 +227,7 @@ final class GameViewModel {
         // 확인해 "취소를 무시하는 factory가 반환해도 화면을 떠난 뒤 상태가 갱신되지 않는다"는
         // 회귀 가드를 유지한다.
         generationTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let outcome: Result<GeneratedPuzzle, Error>
+            let outcome: Result<PlayablePuzzle, Error>
             do {
                 outcome = .success(try await factory(requested))
             } catch {

@@ -126,8 +126,7 @@ struct HomeView: View {
         viewModel.start(
             progressRepository: progressRepository,
             recordRepository: recordRepository,
-            userID: session.userId,
-            legacyErrorMode: GameErrorMode.from(settings.errorMode)
+            userID: session.userId
         )
     }
 
@@ -179,7 +178,7 @@ struct HomeView: View {
     /// `startIfNeeded()`의 `Task.detached` worker가 이 클로저를 MainActor 밖에서 호출해야 하는
     /// 6-3a 불변식을 지키기 위해서다. SwiftData 접근은 MainActor 격리된 coordinator 메서드를
     /// `await`하는 지점에서만 hop한다.
-    private var puzzleFactory: @Sendable (Difficulty) async throws -> GeneratedPuzzle {
+    private var puzzleFactory: @Sendable (Difficulty) async throws -> PlayablePuzzle {
         if isUITesting {
             return { difficulty in Self.uiTestPuzzle(difficulty: difficulty) }
         }
@@ -196,7 +195,7 @@ struct HomeView: View {
         ProcessInfo.processInfo.environment["SUDOKU_UI_TESTING"] == "1"
     }
 
-    nonisolated private static func uiTestPuzzle(difficulty: Difficulty) -> GeneratedPuzzle {
+    nonisolated private static func uiTestPuzzle(difficulty: Difficulty) -> PlayablePuzzle {
         let solutionValues = (0..<81).map { index in
             let row = index / 9
             let column = index % 9
@@ -209,17 +208,11 @@ struct HomeView: View {
             Cell(value: emptyIndices.contains(index) ? nil : value, isGiven: !emptyIndices.contains(index))
         }
         let solutionCells = solutionValues.map { Cell(value: $0, isGiven: true) }
-        return GeneratedPuzzle(
+        return PlayablePuzzle(
             puzzle: Board(cells: puzzleCells),
             solution: Board(cells: solutionCells),
             difficulty: difficulty,
-            analysis: DifficultyAnalysis(
-                difficulty: difficulty,
-                techniqueCounts: [:],
-                totalSteps: 0,
-                highestTechnique: nil,
-                outcome: .solvedLogically
-            )
+            requiresGuessing: false
         )
     }
 }
@@ -228,5 +221,8 @@ struct HomeView: View {
     HomeView()
         .environment(AppSession())
         .environment(AppSettings())
-        .modelContainer(for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self], inMemory: true)
+        .modelContainer(
+            for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],
+            inMemory: true
+        )
 }

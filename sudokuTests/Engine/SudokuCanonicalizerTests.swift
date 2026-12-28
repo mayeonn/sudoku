@@ -2,7 +2,7 @@
 // sudokuTests
 //
 // canonicalizer 정확성 fixture. Debug 유닛 테스트이므로 여기서는 퍼즐 보드 하나에 대한
-// 소수 고정 사례만 검증한다(75개 전수·Release benchmark는 오프라인 하네스가 담당, 6-3b 지시).
+// 소수 고정 사례만 검증한다(번들 전수·Release benchmark는 오프라인 하네스가 담당).
 
 import Testing
 
@@ -60,7 +60,7 @@ struct SudokuCanonicalizerTests {
 
         var rng = SeededRandomNumberGenerator(seed: 42)
         // 완전 열거 자체는 매번 동일하므로 대표 난수 변환 두 개면 동형 불변성 회귀를 잡기에
-        // 충분하다. 75개 전수 검증은 Release 오프라인 하네스가 담당한다.
+        // 충분하다. 번들 전수 검증은 Release 오프라인 하네스가 담당한다.
         for _ in 0..<2 {
             let plan = SudokuTransformation.random(rng: &rng)
             let transformed = plan.apply(to: puzzle)

@@ -1049,17 +1049,11 @@ struct GameViewModelTests {
                 // releaseFactory.signal() 호출도 실행되지 못하고 교착한다. 비차단 waitAsync()로
                 // MainActor를 점유하지 않고 신호를 기다린다.
                 try await releaseFactory.waitAsync()
-                return GeneratedPuzzle(
+                return PlayablePuzzle(
                     puzzle: Board(cells: factoryPuzzleBoard),
                     solution: Board(cells: factorySolutionBoard),
                     difficulty: difficulty,
-                    analysis: DifficultyAnalysis(
-                        difficulty: difficulty,
-                        techniqueCounts: [:],
-                        totalSteps: 0,
-                        highestTechnique: nil,
-                        outcome: .solvedLogically
-                    )
+                    requiresGuessing: false
                 )
             }
         )
@@ -1119,44 +1113,6 @@ struct GameViewModelTests {
         #expect(snapshot.restoreState() == nil)
     }
 
-    /// **v2 → v3 정규화(5-1단계).** 디스크에 남아 있는 실제 데이터는 전부 `hintTargetIndices`
-    /// 키를 포함한 v2 payload다. v3에서 그 키를 포맷에서 제거했으므로, 남아 있는 키를 관대하게
-    /// 무시하고 정상 복원되는지를 원시 JSON으로 고정한다. 이 경로가 깨지면
-    /// `GameProgressRepository.latestProgress()`가 진행 중 퍼즐 행을 삭제한다.
-    ///
-    /// 산문("KeyedDecodingContainer는 대응 프로퍼티가 없는 키를 무시한다")에 의존하지 않고
-    /// 실제 payload로 확인한다. 5단계의 v1 정규화 테스트와 같은 방식이다.
-    @Test func snapshotIgnoresLegacyHintHighlightKeyAndNormalizesToV3() throws {
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
-        var payload = try #require(
-            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
-        )
-        // v2 디스크 데이터를 재현한다: 버전 2 + 제거된 키가 남아 있음(범위 밖 값 포함).
-        payload["version"] = 2
-        payload["hintTargetIndices"] = [2, 81, -1]
-
-        let decoded = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: try JSONSerialization.data(withJSONObject: payload)
-        )
-
-        #expect(decoded.version == 5)
-        #expect(decoded.errorModeRaw == nil)
-        let restored = try #require(
-            GameStateSnapshot.restoreState(
-                from: try JSONSerialization.data(withJSONObject: payload),
-                legacyUpdatedAt: .distantPast,
-                legacyErrorMode: .immediate
-            )
-        )
-        // 강조는 실리지 않는다. 범위 밖 값 때문에 진행이 버려지지도 않는다.
-        #expect(restored.hintHighlight.isEmpty)
-        #expect(restored.attemptID == "puzzle-fixture")
-        #expect(restored.puzzleID == decoded.puzzleID)
-        #expect(restored.puzzleID != restored.attemptID)
-        #expect(restored.values[2] == nil)
-    }
-
     /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
     @Test func snapshotEncodesVersion5WithoutHintHighlightKey() throws {
         let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
@@ -1169,55 +1125,6 @@ struct GameViewModelTests {
         let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
         #expect(decoded.version == 5)
         #expect(decoded.restoreState() != nil)
-    }
-
-    @Test func snapshotMigratesLegacyRemainingHintCountToUsedCount() throws {
-        // v1은 hintCount에 "남은 무료 힌트 수"를 저장했다(기본 1).
-        var state = Self.state(emptyIndices: [2])
-        state.hintsUsed = 0
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: state))
-        var payload = try #require(
-            try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
-        )
-        payload["hintsUsed"] = nil
-        payload["version"] = 1
-
-        // 남은 1개 = 아직 안 씀
-        payload["hintCount"] = 1
-        var migrated = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: try JSONSerialization.data(withJSONObject: payload)
-        )
-        // v1은 1 → 2 → 3으로 **두 홉을 이어** 적용된다. 이 단정이 그 연쇄를 값으로 확인하는
-        // 유일한 지점이다(각 홉을 따로 검증할 관측 지점이 없다).
-        #expect(migrated.version == 5)
-        #expect(migrated.hintsUsed == 0)
-        // 잔여값은 현재 지급량에서 파생되므로 `freeHintAllowance` 기준으로 단정한다.
-        // v1 해석에 쓰이는 지급량(legacyV1FreeHintAllowance = 1)은 동결 상수이고
-        // 위 hintsUsed 단정이 그 마이그레이션을 직접 고정한다.
-        #expect(
-            try GameStateSnapshot.restoreState(
-                from: JSONSerialization.data(withJSONObject: payload),
-                legacyUpdatedAt: .distantPast,
-                legacyErrorMode: .immediate
-            )?.remainingFreeHints == GameState.freeHintAllowance
-        )
-
-        // 남은 0개 = 이미 1개 씀
-        payload["hintCount"] = 0
-        migrated = try JSONDecoder().decode(
-            GameStateSnapshot.self,
-            from: try JSONSerialization.data(withJSONObject: payload)
-        )
-        #expect(migrated.version == 5)
-        #expect(migrated.hintsUsed == 1)
-        #expect(
-            try GameStateSnapshot.restoreState(
-                from: JSONSerialization.data(withJSONObject: payload),
-                legacyUpdatedAt: .distantPast,
-                legacyErrorMode: .immediate
-            )?.remainingFreeHints == GameState.freeHintAllowance - 1
-        )
     }
 
     @Test func snapshotPreservesUnknownFutureVersionSoItIsRejected() throws {
@@ -1271,59 +1178,6 @@ struct GameViewModelTests {
 
         #expect(model.state?.completedAt == completedAt)
         #expect(repo.recordedStates.first?.completedAt == completedAt)
-    }
-
-    @Test func legacyCompletedSnapshotUsesUpdatedAtFallbackButMalformedV4DoesNot() throws {
-        let fallback = Date(timeIntervalSince1970: 22_222)
-        var completed = Self.state(emptyIndices: [2])
-        completed.values[2] = completed.solutionBoard[2]
-        completed.markCompleted(at: Date(timeIntervalSince1970: 11_111))
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: completed))
-        var payload = try #require(try JSONSerialization.jsonObject(with: baseline) as? [String: Any])
-        payload["completedAt"] = nil
-
-        payload["version"] = 3
-        let legacyData = try JSONSerialization.data(withJSONObject: payload)
-        #expect(
-            try GameStateSnapshot.restoreState(
-                from: legacyData, legacyUpdatedAt: fallback, legacyErrorMode: .immediate
-            )?.completedAt == fallback)
-
-        payload["version"] = 4
-        let malformedV4 = try JSONSerialization.data(withJSONObject: payload)
-        #expect(
-            try GameStateSnapshot.restoreState(
-                from: malformedV4, legacyUpdatedAt: fallback, legacyErrorMode: .immediate
-            ) == nil)
-    }
-
-    @Test func activeLegacySnapshotUsesActualCompletionClockInsteadOfUpdatedAt() throws {
-        let updatedAt = Date(timeIntervalSince1970: 10_000)
-        let completionClock = Date(timeIntervalSince1970: 20_000)
-        let baseline = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
-        var payload = try #require(try JSONSerialization.jsonObject(with: baseline) as? [String: Any])
-        payload["version"] = 3
-        payload["completedAt"] = nil
-        let restored = try #require(
-            try GameStateSnapshot.restoreState(
-                from: JSONSerialization.data(withJSONObject: payload),
-                legacyUpdatedAt: updatedAt,
-                legacyErrorMode: .immediate
-            )
-        )
-        let repo = FakeGameProgressRepository()
-        let model = GameViewModel(
-            restoredState: restored,
-            progressRepository: repo,
-            recordRepository: repo,
-            clock: { completionClock }
-        )
-
-        model.handleTap(index: 2)
-        model.handleNumberTap(number: 3)
-
-        #expect(model.state?.completedAt == completionClock)
-        #expect(model.state?.completedAt != updatedAt)
     }
 
     @Test func snapshotRejectsCompletedAndFailedAtTheSameTime() {
@@ -1402,7 +1256,7 @@ struct GameViewModelTests {
         container.mainContext.insert(corruptProgress)
         try container.mainContext.save()
 
-        let restored = try repository.loadProgresses(legacyErrorMode: .immediate)
+        let restored = try repository.loadProgresses()
         let remaining = try container.mainContext.fetch(FetchDescriptor<PuzzleProgress>())
 
         #expect(restored.active?.puzzleID == "valid")
@@ -1450,7 +1304,7 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
     var recordCompletionError: Error?
     var deleteProgressError: Error?
 
-    func loadProgresses(legacyErrorMode: GameErrorMode) throws -> RestoredGameProgresses {
+    func loadProgresses() throws -> RestoredGameProgresses {
         RestoredGameProgresses(
             active: savedStates.last(where: { !$0.isCompleted && !$0.isFailed }),
             terminal: savedStates.filter { $0.isCompleted || $0.isFailed }

@@ -34,7 +34,7 @@ final class PuzzleBankCoordinator {
     }
 
     /// 번들 JSON을 최초 실행 시 멱등 import한다. 이미 존재하는 skeletonID는 건너뛴다.
-    /// 문서 전체(`schemaVersion` · 난이도별 25개 · ID 유일성 · 81칸 길이·값 범위 ·
+    /// 문서 전체(`schemaVersion` · 난이도별 10개 · ID 유일성 · 81칸 길이·값 범위 ·
     /// given-solution 대응)를 insert 전에 검증하고 단일 save·rollback으로 멱등성을 보장한다.
     /// 런타임에서는 canonical ID 재계산, solver, 유일해 검사를 하지 않는다(9-4절 합의).
     func importBundleIfNeeded(bundle: PuzzleBankBundle) throws {
@@ -79,7 +79,7 @@ final class PuzzleBankCoordinator {
 
     /// 게임 시작의 유일한 공급 경계. 실제 refill worker가 끝난 뒤 같은 전용 context에서
     /// claim하고, 성공·일시 부족 어느 경우든 다음 보충을 다시 시작한다.
-    func serve(difficulty: Difficulty) async throws -> GeneratedPuzzle {
+    func serve(difficulty: Difficulty) async throws -> PlayablePuzzle {
         await cancelRefillAndWait()
         defer { startRefillIfNeeded() }
         switch try ServePuzzleUseCase(repository: repository).execute(difficulty: difficulty) {

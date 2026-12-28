@@ -15,16 +15,15 @@ import SwiftData
 protocol PuzzleBankRepository {
     /// 지정 난이도의 활성(useCount < 5) 골격 수.
     func activeCount(difficulty: Difficulty) throws -> Int
-    /// 지정 난이도의 활성 골격 중 최근 쿨다운 창(`excludingOrdinalsAfter` 기준 최근 N판)에
-    /// 서브되지 않은 후보를 useCount 오름차순으로 반환한다(최소 사용 우선, 9-2절).
-    func claimableCandidates(difficulty: Difficulty, cooldownFloor: Int) throws -> [PuzzleBankEntry]
-    /// 전역 단조 ordinal의 현재 최댓값(tombstone 포함). 없으면 0.
-    func currentMaxOrdinal() throws -> Int
+    /// 최근 전역 claim에서 사용한 골격 ID(오래된 순서).
+    func recentSkeletonIDs() throws -> [String]
+    /// 최근 제한을 통과한 후보를 마지막 공급이 오래된 순서로 반환한다.
+    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry]
     /// 새 골격을 삽입한다(보충 완료 시).
     func insert(_ entry: PuzzleBankEntry) throws
-    /// 골격의 useCount·lastServedOrdinal을 갱신하고 저장한다. 실패 시 rollback한다.
-    func markServed(skeletonID: String, newOrdinal: Int) throws -> Bool
-    /// 이미 존재하는 skeletonID인지(멱등 import 검증용).
+    /// useCount·전역 이력을 한 저장 경계에서 갱신하고, 5번째 claim이면 행을 삭제한다.
+    func claim(skeletonID: String) throws -> Bool
+    /// 현재 활성 풀에 같은 skeletonID가 있는지 확인한다.
     func exists(skeletonID: String) throws -> Bool
 }
 
@@ -45,31 +44,24 @@ final class SwiftDataPuzzleBankRepository: PuzzleBankRepository {
         return try context.fetchCount(descriptor)
     }
 
-    func claimableCandidates(difficulty: Difficulty, cooldownFloor: Int) throws -> [PuzzleBankEntry] {
+    func recentSkeletonIDs() throws -> [String] {
+        try bankState(createIfMissing: false)?.recentSkeletonIDs ?? []
+    }
+
+    func claimableCandidates(difficulty: Difficulty, excludingSkeletonIDs: Set<String>) throws -> [PuzzleBankEntry] {
         let difficultyRaw = difficulty.rawValue
         let limit = PuzzleBankEntry.lifetimeReuseLimit
         let descriptor = FetchDescriptor<PuzzleBankEntry>(
             predicate: #Predicate { entry in
                 entry.difficultyRaw == difficultyRaw
                     && entry.useCount < limit
-                    && (entry.lastServedOrdinal == nil || entry.lastServedOrdinal! < cooldownFloor)
             },
             sortBy: [
-                SortDescriptor(\.useCount, order: .forward),
                 SortDescriptor(\.lastServedOrdinal, order: .forward),
                 SortDescriptor(\.skeletonID, order: .forward),
             ]
         )
-        return try context.fetch(descriptor)
-    }
-
-    func currentMaxOrdinal() throws -> Int {
-        var descriptor = FetchDescriptor<PuzzleBankEntry>(
-            sortBy: [SortDescriptor(\.lastServedOrdinal, order: .reverse)]
-        )
-        descriptor.fetchLimit = 1
-        let top = try context.fetch(descriptor).first
-        return top?.lastServedOrdinal ?? 0
+        return try context.fetch(descriptor).filter { !excludingSkeletonIDs.contains($0.skeletonID) }
     }
 
     func insert(_ entry: PuzzleBankEntry) throws {
@@ -77,15 +69,27 @@ final class SwiftDataPuzzleBankRepository: PuzzleBankRepository {
         try context.save()
     }
 
-    func markServed(skeletonID: String, newOrdinal: Int) throws -> Bool {
+    func claim(skeletonID: String) throws -> Bool {
         let descriptor = FetchDescriptor<PuzzleBankEntry>(
             predicate: #Predicate { $0.skeletonID == skeletonID }
         )
         guard let entry = try context.fetch(descriptor).first,
             entry.useCount < PuzzleBankEntry.lifetimeReuseLimit
         else { return false }
+        let state = try bankState(createIfMissing: true)!
+        let newOrdinal = state.lastServedOrdinal + 1
         entry.useCount += 1
         entry.lastServedOrdinal = newOrdinal
+        state.lastServedOrdinal = newOrdinal
+        state.recentSkeletonIDs.append(skeletonID)
+        if state.recentSkeletonIDs.count > PuzzleBankEntry.cooldownWindow {
+            state.recentSkeletonIDs.removeFirst(
+                state.recentSkeletonIDs.count - PuzzleBankEntry.cooldownWindow
+            )
+        }
+        if entry.useCount == PuzzleBankEntry.lifetimeReuseLimit {
+            context.delete(entry)
+        }
         do {
             try context.save()
             return true
@@ -100,5 +104,17 @@ final class SwiftDataPuzzleBankRepository: PuzzleBankRepository {
             predicate: #Predicate { $0.skeletonID == skeletonID }
         )
         return try context.fetchCount(descriptor) > 0
+    }
+
+    private func bankState(createIfMissing: Bool) throws -> PuzzleBankState? {
+        let singletonID = PuzzleBankState.singletonID
+        let descriptor = FetchDescriptor<PuzzleBankState>(
+            predicate: #Predicate { $0.id == singletonID }
+        )
+        if let state = try context.fetch(descriptor).first { return state }
+        guard createIfMissing else { return nil }
+        let state = PuzzleBankState()
+        context.insert(state)
+        return state
     }
 }

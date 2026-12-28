@@ -8,7 +8,7 @@ import Foundation
 
 /// 번들 JSON 최상위 문서.
 struct PuzzleBankBundleDocument: Codable, Equatable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     var schemaVersion: Int
     var entries: [PuzzleBankBundleEntry]

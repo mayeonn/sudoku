@@ -1,7 +1,7 @@
 // GameViewModelCancellationTests.swift
 // sudokuTests
 //
-// 6-3b: puzzleFactory는 `@MainActor @Sendable (Difficulty) async throws -> GeneratedPuzzle`로
+// 6-3c: puzzleFactory는 `@Sendable (Difficulty) async throws -> PlayablePuzzle`로
 // 바뀌었다(ServePuzzleUseCase가 SwiftData MainActor 격리 경계를 await해야 하므로, 동기 계약을
 // 유지할 안전한 브리지가 없다 — 6-3b 설계 토론에서 확인). `generationTask`는 이제 factory를
 // **현재 MainActor 문맥을 상속하는 일반 Task**로 직접 await하는 요청 worker 자체다(6-3a
@@ -33,23 +33,17 @@ struct GameViewModelCancellationTests {
 
     // MARK: - 픽스처
 
-    private static nonisolated func easyGeneratedPuzzle() -> GeneratedPuzzle {
+    private static nonisolated func easyGeneratedPuzzle() -> PlayablePuzzle {
         let solution = (0..<81).map { index -> Int in
             let (row, column) = (index / 9, index % 9)
             return ((row * 3 + row / 3 + column) % 9) + 1
         }
         let puzzleValues: [Int?] = solution.enumerated().map { $0.offset == 2 ? nil : $0.element }
-        return GeneratedPuzzle(
+        return PlayablePuzzle(
             puzzle: Board(cells: puzzleValues.map { Cell(value: $0, isGiven: $0 != nil) }),
             solution: Board(cells: solution.map { Cell(value: $0, isGiven: false) }),
             difficulty: .easy,
-            analysis: DifficultyAnalysis(
-                difficulty: .easy,
-                techniqueCounts: [:],
-                totalSteps: 1,
-                highestTechnique: .nakedSingle,
-                outcome: .solvedLogically
-            )
+            requiresGuessing: false
         )
     }
 
@@ -109,7 +103,7 @@ struct GameViewModelCancellationTests {
         #expect(repo.savedStates.isEmpty)
     }
 
-    /// factory가 취소를 무시하고 정상적으로 GeneratedPuzzle을 반환해도(취소를 관찰하지 않는
+    /// factory가 취소를 무시하고 정상적으로 PlayablePuzzle을 반환해도(취소를 관찰하지 않는
     /// factory), post-await 취소 가드가 게시를 막는다. 이는 옛 이중 Task 구조에서 실제로
     /// 있었던 회귀(가드를 지우면 취소 후에도 state가 ready가 되고 progress가 저장됨)를
     /// 다시 잡는 테스트다.
@@ -253,7 +247,7 @@ private final class CancellationTestRepository: GameProgressRepository, GameReco
     var deletedPuzzleIDs: [String] = []
     var recordedStates: [CompletedGameRecord] = []
 
-    func loadProgresses(legacyErrorMode: GameErrorMode) throws -> RestoredGameProgresses {
+    func loadProgresses() throws -> RestoredGameProgresses {
         RestoredGameProgresses(active: savedStates.last, terminal: [])
     }
 

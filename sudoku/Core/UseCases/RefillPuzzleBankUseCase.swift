@@ -18,8 +18,8 @@
 // 호출자 실행 컨텍스트(coordinator가 `.utility` priority로 시작하는 Task)에서 돈다.
 nonisolated struct RefillPuzzleBankUseCase {
     /// 한 활성화(execute 1회 호출)당 실제로 저장에 성공하는 최대 건수.
-    /// 부족분(25 - 활성 개수)을 넘지 않되, 그 값과 별개로 폭주를 막는 절대 상한을 둔다.
-    static let maxCompletionsPerActivation = 25
+    /// 부족분(10 - 활성 개수)을 넘지 않되, 그 값과 별개로 폭주를 막는 절대 상한을 둔다.
+    static let maxCompletionsPerActivation = 10
     /// 연속으로 품질 거부(requiresGuessing 또는 canonical 재유입)가 나올 때의 상한.
     /// 이 상한에 도달하면 이번 활성화를 멈춘다 — 무한 루프 방지(9-2절 "연속 거부 횟수 유한 상한").
     static let maxConsecutiveRejections = 50
@@ -42,7 +42,7 @@ nonisolated struct RefillPuzzleBankUseCase {
         self.makeSkeletonID = makeSkeletonID
     }
 
-    /// 활성 골격이 20개 미만인 난이도부터 순차로 25개까지 보충한다.
+    /// 활성 골격이 10개 미만인 난이도를 순차로 10개까지 보충한다.
     /// - Returns: 실제로 저장한 골격 수(난이도 합산).
     func execute() async throws -> Int {
         var totalInserted = 0
@@ -92,7 +92,7 @@ nonisolated struct RefillPuzzleBankUseCase {
 
             try Task.checkCancellation()
             let didInsert = try await MainActor.run { () throws -> Bool in
-                // canonical 중복 거부: 이미 존재하는 골격이면(활성이든 tombstone이든) 새로 넣지 않는다.
+                // canonical 중복 거부: 현재 활성 풀과 같은 골격이면 새로 넣지 않는다.
                 guard try !repository.exists(skeletonID: skeletonID) else { return false }
                 let entry = PuzzleBankEntry(
                     skeletonID: skeletonID,

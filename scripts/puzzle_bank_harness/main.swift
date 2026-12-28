@@ -1,7 +1,7 @@
 // generate_puzzle_bank.swift
 // scripts
 //
-// 오프라인 하네스(6-3b, 9-4절 합의): 난이도별 25골격(합계 75)을 재현 가능하게 생성해
+// 오프라인 하네스(6-3c): 난이도별 10골격(합계 30)을 재현 가능하게 생성해
 // `sudoku/Resources/PuzzleBank.json`으로 체크인한다. Debug 유닛 테스트의 900초 상한을
 // 피하려고 이 생성·전수 검증은 앱 빌드/테스트 파이프라인 밖에서 별도로 실행한다
 // (`scripts/generate_puzzle_bank.sh`).
@@ -10,7 +10,7 @@
 // canonical 중복이 없음(skeletonID 유일성)을 생성 즉시 확인한다.
 //
 // 재현성: SeededRandomNumberGenerator를 고정 시드로 사용한다. 시드나 엔진 로직이 바뀌지
-// 않으면 항상 같은 75골격이 나온다.
+// 않으면 항상 같은 30골격이 나온다.
 //
 // 이 파일은 `sudoku` 타겟에 포함되지 않는다(Xcode 프로젝트 밖). engine 소스 파일들과
 // 함께 `swiftc`로 별도 컴파일해서 실행한다 — 이 파일들이 Foundation/CryptoKit 외
@@ -58,7 +58,7 @@ struct SeededRandomNumberGenerator: RandomNumberGenerator {
 let seed: UInt64 = 6_003_002_001
 var rng = SeededRandomNumberGenerator(seed: seed)
 
-let entriesPerDifficulty = 25
+let entriesPerDifficulty = 10
 var seenSkeletonIDs: Set<String> = []
 var bundleEntries: [PuzzleBankBundleEntryHarness] = []
 
@@ -141,7 +141,7 @@ for difficulty in Difficulty.allCases {
     }
 }
 
-let document = PuzzleBankBundleDocumentHarness(schemaVersion: 1, entries: bundleEntries)
+let document = PuzzleBankBundleDocumentHarness(schemaVersion: 2, entries: bundleEntries)
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 let data = try! encoder.encode(document)

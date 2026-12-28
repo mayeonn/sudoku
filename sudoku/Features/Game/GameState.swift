@@ -15,9 +15,8 @@ struct GameState: Equatable {
     /// 뱅크 도입 후 같은 골격이 최대 5판에 재사용되므로 그 겸용이 깨진다. 이제 순수하게
     /// "이 판의 보드가 무엇이었는가"만 의미하고 멱등 키 역할은 attemptID로 옮겼다.
     var puzzleID: String
-    /// 뱅크에서 나온 판이면 canonical 골격의 SHA-256(뱅크 항목 id와 동일). 뱅크 기원이 아닌
-    /// legacy 판이나 foreground 생성 판(현재는 뱅크 전용이라 발생하지 않지만 legacy 복원
-    /// 경로가 있다)은 nil이다.
+    /// 뱅크에서 나온 판이면 canonical 골격의 SHA-256(뱅크 항목 id와 동일).
+    /// 테스트 fixture나 직접 생성 경로에서는 nil일 수 있다.
     var skeletonID: String?
     var requestedDifficulty: Difficulty
     var difficulty: Difficulty
@@ -132,8 +131,6 @@ extension GameState {
     /// 확정 정책은 판당 1개이므로 검증이 끝나면 1로 되돌린다.
     /// 이 상수에 의존하는 테스트는 값을 하드코딩하지 않고 `GameState.freeHintAllowance`를
     /// 기준으로 단정하므로, 되돌릴 때 테스트를 함께 고칠 필요는 없다.
-    /// (`GameStateSnapshot.legacyV1FreeHintAllowance`는 v1 데이터의 의미를 동결하는
-    /// 별개 상수이므로 여기 값과 무관하게 1로 유지한다.)
     static let freeHintAllowance = 5
 
     /// 지금 쓸 수 있는 무료 힌트 수. 툴바 배지에 그대로 표시된다.
@@ -146,7 +143,7 @@ extension GameState {
     /// 뱅크에서 서브된 판을 만든다. `puzzleID`는 실제 변형 보드의 안정 해시,
     /// `skeletonID`는 `generatedPuzzle.skeletonID`(뱅크 항목·canonical 골격 id)를 그대로 옮긴다.
     init(
-        generatedPuzzle: GeneratedPuzzle,
+        generatedPuzzle: PlayablePuzzle,
         requestedDifficulty: Difficulty,
         mistakeLimit: Int?,
         errorMode: GameErrorMode
@@ -161,7 +158,7 @@ extension GameState {
             solutionBoard: generatedPuzzle.solution.cells.map { $0.value! },
             mistakeLimit: mistakeLimit,
             errorMode: errorMode,
-            requiresGuessing: generatedPuzzle.analysis.requiresGuessing
+            requiresGuessing: generatedPuzzle.requiresGuessing
         )
     }
 }
