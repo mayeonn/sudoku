@@ -54,7 +54,8 @@ struct HintTechniqueCopyTests {
                 HintTechniqueCopy.nextAction(language: language),
                 HintTechniqueCopy.backAction(language: language),
                 HintTechniqueCopy.applyAction(language: language),
-                HintTechniqueCopy.closeAction(language: language),
+                // closeAction은 삭제했다. 닫기 버튼은 xmark 아이콘이고 텍스트를 표시하지 않으며,
+                // 유일한 소비자였던 accessibilityLabel이 범위 제외 결정에 따라 제거됐다.
             ]
             for string in strings {
                 #expect(

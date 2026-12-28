@@ -16,7 +16,8 @@ struct GameView: View {
     init(
         requestedDifficulty: Difficulty = .easy,
         restoredState: GameState? = nil,
-        repository: any GameProgressRepository,
+        progressRepository: any GameProgressRepository,
+        recordRepository: any GameRecordRepository,
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
@@ -28,7 +29,8 @@ struct GameView: View {
             initialValue: GameViewModel(
                 requestedDifficulty: requestedDifficulty,
                 restoredState: restoredState,
-                repository: repository,
+                progressRepository: progressRepository,
+                recordRepository: recordRepository,
                 errorMode: errorMode,
                 errorLimitEnabled: errorLimitEnabled,
                 userID: userID,
@@ -194,7 +196,7 @@ struct GameView: View {
 
     private var headerSection: some View {
         GameHeaderView(
-            score: 0,
+            score: viewModel.score,
             mistakeCount: viewModel.mistakeCount,
             mistakeLimit: viewModel.mistakeLimit,
             elapsedTimeText: viewModel.elapsedTimeText
@@ -234,6 +236,7 @@ struct GameView: View {
 
             NumberPadView(
                 remainingCounts: viewModel.remainingCounts,
+                completedNumbers: viewModel.completedNumbers,
                 pinnedNumber: viewModel.fixedMode.fixedNumber,
                 onTap: viewModel.handleNumberTap(number:),
                 onLongPress: viewModel.handleNumberLongPress(number:)
@@ -249,6 +252,9 @@ struct GameView: View {
         GameRecord.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true)
     )
-    GameView(repository: SwiftDataGameProgressRepository(context: container.mainContext))
+    GameView(
+        progressRepository: SwiftDataGameProgressRepository(context: container.mainContext),
+        recordRepository: SwiftDataGameRecordRepository(context: container.mainContext)
+    )
         .environment(AppSettings())
 }

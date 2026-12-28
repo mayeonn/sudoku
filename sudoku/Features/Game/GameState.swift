@@ -37,6 +37,7 @@ struct GameState: Equatable {
     var requiresGuessing: Bool
     var isCompleted: Bool
     var isFailed: Bool
+    var completedAt: Date?
     var hasRecordedCompletion: Bool
 
     init(
@@ -61,6 +62,7 @@ struct GameState: Equatable {
         requiresGuessing: Bool,
         isCompleted: Bool = false,
         isFailed: Bool = false,
+        completedAt: Date? = nil,
         hasRecordedCompletion: Bool = false
     ) {
         precondition(puzzleBoard.count == 81)
@@ -87,7 +89,16 @@ struct GameState: Equatable {
         self.requiresGuessing = requiresGuessing
         self.isCompleted = isCompleted
         self.isFailed = isFailed
+        self.completedAt = completedAt
         self.hasRecordedCompletion = hasRecordedCompletion
+    }
+}
+
+extension GameState {
+    mutating func markCompleted(at date: Date) {
+        guard !isCompleted, !isFailed else { return }
+        isCompleted = true
+        completedAt = date
     }
 }
 

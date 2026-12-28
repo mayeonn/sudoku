@@ -34,6 +34,105 @@ final class sudokuUITests: XCTestCase {
     }
 
     @MainActor
+    func testRecordsTabUsesDifficultyTabsForSelectedEmptyStatistics() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
+        app.launch()
+
+        XCTAssertFalse(app.tabBars.buttons["랭킹"].exists)
+        let picker = try openRecordsDifficultyPicker(app)
+
+        XCTAssertTrue(picker.buttons["records_difficulty_tab_0"].isSelected)
+        XCTAssertTrue(app.otherElements["records_difficulty_content_0"].waitForExistence(timeout: 10))
+        XCTAssertTrue(isOnScreen(app, "records_statistics_0"))
+        XCTAssertTrue(app.otherElements["weekly_records_empty_0"].exists)
+
+        picker.buttons["records_difficulty_tab_1"].tap()
+        XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_1"]))
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_1"))
+        XCTAssertFalse(isOnScreen(app, "records_statistics_0"))
+        XCTAssertTrue(app.otherElements["weekly_records_empty_1"].exists)
+
+        picker.buttons["records_difficulty_tab_2"].tap()
+        XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_2"]))
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_2"))
+        XCTAssertFalse(isOnScreen(app, "records_statistics_1"))
+        XCTAssertTrue(app.otherElements["weekly_records_empty_2"].exists)
+    }
+
+    @MainActor
+    func testRecordsDifficultySwipeStaysInSyncWithSegmentedPicker() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
+        app.launch()
+
+        let picker = try openRecordsDifficultyPicker(app)
+        XCTAssertTrue(picker.buttons["records_difficulty_tab_0"].isSelected)
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_0"))
+
+        app.swipeLeft()
+        XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_1"]))
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_1"))
+
+        app.swipeLeft()
+        XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_2"]))
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_2"))
+
+        app.swipeRight()
+        XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_1"]))
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_1"))
+
+        picker.buttons["records_difficulty_tab_0"].tap()
+        XCTAssertTrue(waitForSelection(picker.buttons["records_difficulty_tab_0"]))
+        XCTAssertTrue(waitUntilOnScreen(app, "records_statistics_0"))
+    }
+
+    @MainActor
+    private func openRecordsDifficultyPicker(_ app: XCUIApplication) throws -> XCUIElement {
+        let recordsTab = app.tabBars.buttons["내 기록"]
+        XCTAssertTrue(recordsTab.waitForExistence(timeout: 10))
+        recordsTab.tap()
+
+        let picker = app.segmentedControls["records_difficulty_picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        return picker
+    }
+
+    @MainActor
+    private func waitForSelection(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isSelected == true"),
+            object: element
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    /// Page-style `TabView` keeps every page in the hierarchy, so visibility is decided by
+    /// whether the page content sits inside the window instead of by `exists`.
+    @MainActor
+    private func isOnScreen(_ app: XCUIApplication, _ identifier: String) -> Bool {
+        let element = app.otherElements[identifier]
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard frame.width > 0, frame.height > 0 else { return false }
+        return app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    @MainActor
+    private func waitUntilOnScreen(
+        _ app: XCUIApplication,
+        _ identifier: String,
+        timeout: TimeInterval = 10
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if isOnScreen(app, identifier) { return true }
+            usleep(200_000)
+        }
+        return isOnScreen(app, identifier)
+    }
+
+    @MainActor
     func testLaunchPerformance() throws {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {

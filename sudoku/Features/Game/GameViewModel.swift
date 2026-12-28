@@ -78,29 +78,35 @@ final class GameViewModel {
     private var undoStack: [BoardEdit] = []
     private var isNewDrag = false
     private let requestedDifficulty: Difficulty
-    private let repository: any GameProgressRepository
+    private let progressRepository: any GameProgressRepository
+    private let recordRepository: any GameRecordRepository
     private let errorMode: AppSettings.ErrorMode
     private let errorLimitEnabled: Bool
     private let userID: String?
     private let puzzleFactory: @Sendable (Difficulty) throws -> GeneratedPuzzle
+    private let clock: @Sendable () -> Date
 
     init(
         requestedDifficulty: Difficulty = .easy,
         restoredState: GameState? = nil,
-        repository: any GameProgressRepository,
+        progressRepository: any GameProgressRepository,
+        recordRepository: any GameRecordRepository,
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
         puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
             try PuzzleGenerator.generate(difficulty: $0)
-        }
+        },
+        clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.requestedDifficulty = requestedDifficulty
-        self.repository = repository
+        self.progressRepository = progressRepository
+        self.recordRepository = recordRepository
         self.errorMode = errorMode
         self.errorLimitEnabled = errorLimitEnabled
         self.userID = userID
         self.puzzleFactory = puzzleFactory
+        self.clock = clock
         if let restoredState {
             state = Self.normalizedRestoredState(
                 restoredState,
@@ -128,13 +134,39 @@ final class GameViewModel {
     /// GameToolbarView의 시그니처(`hintCount`)와 tool_hint 식별자를 유지하려고 이름을 그대로 둔다.
     var hintCount: Int { state?.remainingFreeHints ?? 0 }
     var elapsedTimeText: String { Self.formatElapsedTime(state?.elapsedSeconds ?? 0) }
+    /// 헤더와 완료 기록이 같은 점수 정책을 사용한다. 진행 중에는 현재 시간·오답 수에 따라
+    /// 파생하고, 아직 퍼즐이 준비되지 않았을 때만 0을 표시한다.
+    var score: Int {
+        guard let state else { return 0 }
+        return ScoreCalculator.score(for: state)
+    }
 
+    /// 숫자패드에 표시할 "남은 개수". **보드에 놓인 개수** 기준이다(정답 여부를 보지 않는다).
+    ///
+    /// 정답 기준으로 바꾸지 않는 이유: 오답을 놓았을 때 이 숫자가 줄지 않으면 플레이어는
+    /// 즉시 "그 입력이 틀렸다"를 알게 된다. 즉시 오답 모드를 꺼 둔 판(`errorMode == .manual`)은
+    /// 오답을 표시하지 않기로 한 설정이므로 그 노출이 설정을 무력화한다.
+    ///
+    /// **입력 가능 여부는 이 값으로 판단하지 않는다** — `completedNumbers`가 그 책임을 갖는다.
+    /// 두 개념을 한 값에서 파생시켰던 것이 버그의 원인이었다(오답 2개로 표시 개수가 0이 되어
+    /// 정답 칸이 비었는데도 입력이 막혔다).
     var remainingCounts: [Int: Int] {
         var placed = [Int: Int]()
         for value in values {
             if let value { placed[value, default: 0] += 1 }
         }
         return Dictionary(uniqueKeysWithValues: (1...9).map { ($0, max(9 - (placed[$0] ?? 0), 0)) })
+    }
+
+    /// 더 입력할 곳이 없는 숫자 집합. 숫자패드가 이 숫자만 비활성화한다.
+    ///
+    /// 기준은 **정답 칸이 모두 채워졌는지**이며 `isNumberCompleted`와 같은 정의를 쓴다.
+    /// 놓인 개수로 판단하면 오답이 섞였을 때 정답 칸이 남아 있는데도 입력이 막히고,
+    /// 그 칸을 채울 방법이 사라진다(오답을 지워야 풀리는데 어느 칸이 오답인지 모른다).
+    /// 정답 칸 하나를 지우면 이 집합에서 자동으로 빠지므로 별도 상태가 필요하지 않다.
+    var completedNumbers: Set<Int> {
+        guard let state else { return [] }
+        return Set((1...9).filter { isNumberCompleted($0, in: state) })
     }
 
     var renderStates: [CellRenderState] {
@@ -612,7 +644,7 @@ final class GameViewModel {
             }
             state.errorIndices = errorMode == .immediate ? recalculatedErrors(for: state) : []
             if !state.isFailed, isCompleted(state) {
-                state.isCompleted = true
+                state.markCompleted(at: clock())
             } else if !state.isFailed, state.fixedMode.fixedNumber == number, isNumberCompleted(number, in: state) {
                 advanceFixedMode(after: number, in: &state)
             } else if !state.isFailed, state.fixedMode.fixedNumber == number {
@@ -645,18 +677,31 @@ final class GameViewModel {
         (0..<81).allSatisfy { state.values[$0] == state.solutionBoard[$0] }
     }
 
+    /// 그 숫자의 정답 칸이 모두 채워졌는지. **"완성"의 단일 정의다.**
+    /// 고정 모드 자동 전환(`advanceFixedMode`)과 숫자패드 비활성화(`completedNumbers`)가
+    /// 이 함수를 공유한다 — 두 곳이 각자 정의를 갖고 있던 것이 버그의 원인이었다.
     private func isNumberCompleted(_ number: Int, in state: GameState) -> Bool {
         (0..<81).filter { state.solutionBoard[$0] == number }.allSatisfy {
             state.values[$0] == number
         }
     }
 
+    /// 고정 숫자를 다 쓰면 다음 미완성 숫자로 넘긴다.
+    /// 현재 숫자 +1부터 9까지 순환(9→1)하며 `isNumberCompleted`가 false인 첫 후보를 고른다.
+    /// 전부 완성이면 아무것도 바꾸지 않는다(판이 곧 완료되므로 모드 전이가 무의미하다).
+    ///
+    /// **선택 포커스를 비운다.** 고정 모드로 칸을 탭하면 `handleTap`이 그 칸을 선택 상태로
+    /// 남기므로, 비우지 않으면 마지막으로 입력한 칸이 `.selected`(우선순위 5)로 계속 강조된다.
+    /// 그 강조는 이미 끝난 숫자를 가리켜 새로 고정된 숫자와 어긋난다.
+    /// `handleNumberLongPress`가 고정 모드 진입·전환에서 하는 처리와 같은 규칙이다 —
+    /// 고정 숫자가 바뀌는 경로는 모두 선택 포커스를 버린다.
     private func advanceFixedMode(after number: Int, in state: inout GameState) {
         for offset in 1...9 {
             let candidate = ((number + offset - 1) % 9) + 1
             if !isNumberCompleted(candidate, in: state) {
                 state.fixedMode = .active(number: candidate)
                 state.highlightedNumber = candidate
+                state.selectedIndices = []
                 return
             }
         }
@@ -686,34 +731,28 @@ final class GameViewModel {
 
     private func saveProgress() {
         guard let state, !state.isCompleted, !state.isFailed else { return }
-        try? repository.saveProgress(state)
+        try? progressRepository.saveProgress(state)
     }
 
     private func recordCompletionIfNeeded() {
-        guard var state, state.isCompleted else { return }
-        do {
-            if !state.hasRecordedCompletion {
-                try repository.recordCompletion(state, userID: userID, score: 0)
-                state.hasRecordedCompletion = true
-                self.state = state
-            }
-            try repository.deleteProgress(puzzleID: state.puzzleID)
-        } catch {
-            saveTerminalProgressForRetry(state)
-        }
+        finalizeTerminalGameIfNeeded()
     }
 
     private func deleteTerminalProgressIfNeeded() {
-        guard let state, state.isFailed || state.isCompleted else { return }
-        do {
-            try repository.deleteProgress(puzzleID: state.puzzleID)
-        } catch {
-            saveTerminalProgressForRetry(state)
-        }
+        finalizeTerminalGameIfNeeded()
     }
 
-    private func saveTerminalProgressForRetry(_ state: GameState) {
-        try? repository.saveProgress(state)
+    /// 게임 화면과 홈 복구 경로가 같은 완료 기록 정책을 사용한다.
+    /// 점수 계산·기록 플래그·삭제 실패 재시도 순서는 UseCase가 단독으로 소유한다.
+    private func finalizeTerminalGameIfNeeded() {
+        guard let state, state.isCompleted || state.isFailed else { return }
+        self.state = FinalizeTerminalGameUseCase(
+            progressRepository: progressRepository,
+            recordRepository: recordRepository
+        ).execute(
+            state: state,
+            userID: userID
+        )
     }
 
     private func isUsableIndex(_ index: Int) -> Bool {
@@ -745,7 +784,11 @@ final class GameViewModel {
         // 즉 지키는 대상이 "디스크 잔류물"에서 "인메모리 입력"으로 바뀌었다.
         normalized.hintHighlight = .empty
         normalized.mistakeLimit = errorLimitEnabled ? (restoredState.mistakeLimit ?? 3) : nil
-        if errorLimitEnabled, let limit = normalized.mistakeLimit, normalized.mistakeCount >= limit {
+        if !normalized.isCompleted,
+            errorLimitEnabled,
+            let limit = normalized.mistakeLimit,
+            normalized.mistakeCount >= limit
+        {
             normalized.mistakeCount = limit
             normalized.isFailed = true
         }

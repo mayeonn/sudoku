@@ -14,8 +14,9 @@
 //   그 결과 `normalizedRestoredState`의 비움과 `restoreState()`의 sanitize가 필요 없어진다.
 //   v2 → v3 환산은 데이터 변환이 없다. 남아 있는 키를 읽지 않으면 그게 전부다
 //   (`KeyedDecodingContainer`는 대응 프로퍼티가 없는 키를 무시한다).
+// - 4: 완료 시각 `completedAt`을 추가했다. v1~v3 완료 행만 저장 행의 updatedAt을 fallback으로 쓴다.
 //
-// 버전을 올리고 `restorableVersions = [3]`으로 좁히는 것이 맞는 이유:
+// 버전을 올리고 `restorableVersions = [4]`로 좁히는 것이 맞는 이유:
 // 이 집합의 의미는 "**정규화 후** 도달 가능한 버전"이다. v1 payload는 지금도 복원되지만
 // `1 ∉ restorableVersions`다 — 정규화가 버전을 옮겨 놓기 때문이다. 2 → 3 홉을 넣으면
 // 디코딩 후 `version == 2`가 도달 불가능해지므로 `2`를 남기면 죽은 항목이 된다.
@@ -37,7 +38,7 @@ import Foundation
 
 struct GameStateSnapshot: Codable, Equatable {
     /// 새로 기록하는 저장 포맷 버전.
-    static let currentVersion = 3
+    static let currentVersion = 4
 
     /// `restoreState()`가 수용하는 버전 집합.
     ///
@@ -47,7 +48,7 @@ struct GameStateSnapshot: Codable, Equatable {
     /// 그래서 버전을 올릴 때는 `init(from:)`에 환산 한 홉을 함께 넣고 **정규화 후 도달 가능한
     /// 버전만** 이 집합에 둔다. v2 payload는 아래 2 → 3 환산을 통과하므로 `3`으로 수용된다.
     /// 정규화를 거치지 않은 `version == 2` 인메모리 값은 의도적으로 거부한다.
-    private static let restorableVersions: Set<Int> = [3]
+    private static let restorableVersions: Set<Int> = [4]
 
     /// v1이 `hintCount`에 저장한 "남은 무료 힌트 수"의 당시 지급량.
     ///
@@ -86,6 +87,7 @@ struct GameStateSnapshot: Codable, Equatable {
     var requiresGuessing: Bool
     var isCompleted: Bool
     var isFailed: Bool
+    var completedAt: Date?
     var hasRecordedCompletion: Bool
 
     init(state: GameState) {
@@ -111,6 +113,7 @@ struct GameStateSnapshot: Codable, Equatable {
         requiresGuessing = state.requiresGuessing
         isCompleted = state.isCompleted
         isFailed = state.isFailed
+        completedAt = state.completedAt
         hasRecordedCompletion = state.hasRecordedCompletion
     }
 
@@ -120,11 +123,11 @@ struct GameStateSnapshot: Codable, Equatable {
     /// 키가 없으므로 `decode`가 throw하고, `latestProgress()`가 그 실패를 진행 행 삭제로
     /// 처리해 플레이어의 진행 중 퍼즐이 사라진다. 그래서 디코딩 단계에서 정규화한다.
     ///
-    /// 미래 버전(4 이상)은 정규화하지 않고 그대로 보존한다. 그래야
+    /// 미래 버전(5 이상)은 정규화하지 않고 그대로 보존한다. 그래야
     /// restoreState()의 버전 검사가 알 수 없는 포맷을 거부할 수 있다.
     /// (버전 값을 무조건 현재 버전으로 덮으면 상위 버전 데이터를 잘못 수용하게 된다.)
     ///
-    /// 환산은 **버전당 한 홉**이다. v1 payload는 1 → 2 → 3으로 이어 적용된다.
+    /// 환산은 **버전당 한 홉**이다. v1 payload는 1 → 2 → 3 → 4로 이어 적용된다.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let storedVersion = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
@@ -152,6 +155,7 @@ struct GameStateSnapshot: Codable, Equatable {
         // 그 키는 위에서 읽지 않으므로(대응 프로퍼티가 없다) 남아 있어도 무시된다.
         // v1은 위에서 2로 옮겨졌으므로 이 한 줄이 곧바로 이어 적용된다(버전당 한 홉).
         if version == 2 { version = 3 }
+        if version == 3 { version = 4 }
 
         puzzleID = try container.decode(String.self, forKey: .puzzleID)
         requestedDifficultyRaw = try container.decode(Int.self, forKey: .requestedDifficultyRaw)
@@ -172,10 +176,11 @@ struct GameStateSnapshot: Codable, Equatable {
         requiresGuessing = try container.decode(Bool.self, forKey: .requiresGuessing)
         isCompleted = try container.decode(Bool.self, forKey: .isCompleted)
         isFailed = try container.decode(Bool.self, forKey: .isFailed)
+        completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
         hasRecordedCompletion = try container.decode(Bool.self, forKey: .hasRecordedCompletion)
     }
 
-    /// v3 저장 프로퍼티와 정확히 1:1로 대응하는 키.
+    /// v4 저장 프로퍼티와 정확히 1:1로 대응하는 키.
     /// case를 추가·삭제할 때는 저장 프로퍼티도 함께 바꿔야 한다(그렇지 않으면 encode 합성이 깨진다).
     /// legacy 전용 키는 절대 여기에 넣지 않는다 — `LegacyCodingKeys`를 쓴다.
     ///
@@ -187,7 +192,7 @@ struct GameStateSnapshot: Codable, Equatable {
         case selectedIndices, highlightedNumber, fixedNumber, inputModeRaw
         case errorIndices, mistakeCount, mistakeLimit
         case elapsedSeconds, hintsUsed, requiresGuessing
-        case isCompleted, isFailed, hasRecordedCompletion
+        case isCompleted, isFailed, completedAt, hasRecordedCompletion
     }
 
     /// 과거 버전에만 존재했던 키. 읽기 전용이며 새로 기록되지 않는다.
@@ -196,7 +201,18 @@ struct GameStateSnapshot: Codable, Equatable {
         case hintCount
     }
 
-    func restoreState() -> GameState? {
+    static func restoreState(from data: Data, legacyUpdatedAt: Date) throws -> GameState? {
+        struct VersionEnvelope: Decodable { let version: Int? }
+        let decoder = JSONDecoder()
+        let originalVersion = try decoder.decode(VersionEnvelope.self, from: data).version ?? 1
+        let snapshot = try decoder.decode(GameStateSnapshot.self, from: data)
+        return snapshot.restoreState(
+            legacyCompletedAt: (1...3).contains(originalVersion) ? legacyUpdatedAt : nil
+        )
+    }
+
+    func restoreState(legacyCompletedAt: Date? = nil) -> GameState? {
+        let restoredCompletedAt = completedAt ?? (isCompleted ? legacyCompletedAt : nil)
         guard
             Self.restorableVersions.contains(version),
             let requested = Difficulty(rawValue: requestedDifficultyRaw),
@@ -228,7 +244,9 @@ struct GameStateSnapshot: Codable, Equatable {
             mistakeCount >= 0,
             mistakeLimit.map({ $0 > 0 }) ?? true,
             elapsedSeconds >= 0,
-            hintsUsed >= 0
+            hintsUsed >= 0,
+            !(isCompleted && isFailed),
+            isCompleted ? restoredCompletedAt != nil : completedAt == nil
         else { return nil }
 
         return GameState(
@@ -256,6 +274,7 @@ struct GameStateSnapshot: Codable, Equatable {
             requiresGuessing: requiresGuessing,
             isCompleted: isCompleted,
             isFailed: isFailed,
+            completedAt: restoredCompletedAt,
             hasRecordedCompletion: hasRecordedCompletion
         )
     }
