@@ -22,12 +22,7 @@ struct GameFlowView: View {
             )
             .navigationTitle(activeGame.state.difficulty.presentation.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("common.close", systemImage: "xmark", action: session.dismissGame)
-                        .accessibilityIdentifier("dismiss_game")
-                }
-            }
+            // 닫기 버튼은 닫기 전 명시적 저장과 실패 확인을 소유하는 GameView가 둔다.
         }
     }
 }

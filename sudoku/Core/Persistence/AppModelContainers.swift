@@ -10,10 +10,9 @@ import SwiftData
 import os
 
 /// 진행·완료 기록 store. 사용자 데이터이므로 open 실패를 폐기로 회복하지 않고 호출자에게 전달한다.
-/// 공개 v1 이후의 `VersionedSchema`·`SchemaMigrationPlan`은 이 schema를 기준으로 고정한다.
+/// 공개 v1 schema와 migration plan은 첫 출시부터 명시적으로 연결한다.
 enum UserDataContainer {
-    static let models: [any PersistentModel.Type] = [PuzzleProgress.self, GameRecord.self]
-    static let schema = Schema(models)
+    static let schema = Schema(versionedSchema: UserDataSchemaV1.self)
     static let configurationName = "UserData"
 
     static func open(layout: PersistentStoreLayout, fileManager: FileManager = .default) throws -> ModelContainer {
@@ -25,7 +24,11 @@ enum UserDataContainer {
             url: layout.userDataStoreURL,
             cloudKitDatabase: .none
         )
-        return try ModelContainer(for: schema, configurations: configuration)
+        return try ModelContainer(
+            for: schema,
+            migrationPlan: UserDataMigrationPlan.self,
+            configurations: configuration
+        )
     }
 
     static func inMemory() throws -> ModelContainer {
@@ -35,7 +38,11 @@ enum UserDataContainer {
             isStoredInMemoryOnly: true,
             cloudKitDatabase: .none
         )
-        return try ModelContainer(for: schema, configurations: configuration)
+        return try ModelContainer(
+            for: schema,
+            migrationPlan: UserDataMigrationPlan.self,
+            configurations: configuration
+        )
     }
 }
 

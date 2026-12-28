@@ -6,6 +6,7 @@
 
 import Foundation
 import SwiftData
+import os
 
 @MainActor
 protocol LocalGameProgressStore {
@@ -16,10 +17,11 @@ protocol LocalGameProgressStore {
     func stageProgress(_ state: GameState) throws
     func saveProgress(_ state: GameState) throws
     /// 새 진행의 최초 저장과 기존 비종료 진행 정리를 하나의 저장 경계에서 수행한다.
-    /// 실패하면 기존 진행을 그대로 보존해야 한다.
+    /// 실패하면 기존 진행을 그대로 보존해야 한다. 지원하지 않는 snapshot 버전의 행은 정리하지 않는다.
     func replaceActiveProgress(with state: GameState) throws
     /// 판 규칙 변경 전에 복원 가능한 모든 비종료 진행을 하나의 저장 경계에서 폐기한다.
-    /// 종료 진행은 완료 기록 확정 재시도에 필요하므로 보존한다.
+    /// 종료 진행은 완료 기록 확정 재시도에 필요하므로 보존한다. 지원하지 않는 snapshot 버전의
+    /// 행은 종료 여부를 알 수 없으므로 보존한다.
     func discardActiveProgresses() throws
     func deleteProgress(attemptID: String) throws
 }
@@ -56,6 +58,7 @@ final class SwiftDataGameProgressStore: LocalGameProgressStore {
     /// GameView 수명 동안 같은 attempt를 반복 fetch하지 않기 위한 identity cache.
     /// rollback 뒤에는 ModelContext 객체 상태를 신뢰할 수 없으므로 반드시 비운다.
     private var progressCache: [String: PuzzleProgress] = [:]
+    private static let logger = Logger(subsystem: "com.mayeonn.sudoku", category: "Persistence")
 
     init(
         context: ModelContext,
@@ -67,7 +70,8 @@ final class SwiftDataGameProgressStore: LocalGameProgressStore {
         self.onMembershipChange = onMembershipChange
     }
 
-    /// 현재 포맷의 진행 행만 복원한다. decode 또는 구조 검증에 실패한 개발 데이터는 삭제한다.
+    /// 현재 포맷의 진행 행만 복원한다. 손상된 행은 삭제하고, 지원하지 않는 버전의 행은
+    /// 보존한 채 건너뛴다(비파괴 복원 정책). 보존 행은 active·terminal 어디에도 포함되지 않는다.
     func loadProgresses() throws -> RestoredGameProgresses {
         let descriptor = FetchDescriptor<PuzzleProgress>(
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
@@ -77,22 +81,18 @@ final class SwiftDataGameProgressStore: LocalGameProgressStore {
         var corrupted: [PuzzleProgress] = []
 
         for progress in try context.fetch(descriptor) {
-            let state: GameState?
-            do {
-                state = try GameStateSnapshot.restoreState(from: progress.snapshotData)
-            } catch {
-                corrupted.append(progress)
+            switch classify(progress) {
+            case .restored(let state):
+                progressCache[progress.id] = progress
+                if state.isFailed || state.isCompleted {
+                    terminal.append(state)
+                } else if active == nil {
+                    active = state
+                }
+            case .unsupportedVersion:
                 continue
-            }
-            guard let state else {
+            case .corrupted:
                 corrupted.append(progress)
-                continue
-            }
-            progressCache[progress.id] = progress
-            if state.isFailed || state.isCompleted {
-                terminal.append(state)
-            } else if active == nil {
-                active = state
             }
         }
 
@@ -184,10 +184,9 @@ final class SwiftDataGameProgressStore: LocalGameProgressStore {
         }
 
         for progress in progresses where progress.id != state.attemptID {
-            let restored = try? GameStateSnapshot.restoreState(from: progress.snapshotData)
-            // 종료 진행은 FinalizeTerminalGameUseCase가 기록 확정과 함께 정리한다. 복원할 수
-            // 없는 행은 활성 진행일 수 없으므로 새 진행으로 교체하는 시점에 함께 정리한다.
-            if restored == nil || !(restored?.isCompleted == true || restored?.isFailed == true) {
+            // 종료 진행은 FinalizeTerminalGameUseCase가 기록 확정과 함께 정리하고, 지원하지 않는
+            // 버전은 종료 여부를 알 수 없으므로 보존한다.
+            if isDiscardableWhenClearingActive(progress) {
                 context.delete(progress)
                 membershipChanged = true
             }
@@ -211,10 +210,9 @@ final class SwiftDataGameProgressStore: LocalGameProgressStore {
         var membershipChanged = false
 
         for progress in progresses {
-            let restored = try? GameStateSnapshot.restoreState(from: progress.snapshotData)
-            // 손상 행은 이어할 수 없고, 비종료 행은 새 판 규칙과 양립하지 않는다.
-            // terminal 행은 FinalizeTerminalGameUseCase의 기록 확정 재시도를 위해 보존한다.
-            if restored == nil || !(restored?.isCompleted == true || restored?.isFailed == true) {
+            // 비종료 행은 새 판 규칙과 양립하지 않는다. terminal 행은 기록 확정 재시도를 위해,
+            // 지원하지 않는 버전은 이후 빌드의 복원을 위해 보존한다.
+            if isDiscardableWhenClearingActive(progress) {
                 context.delete(progress)
                 membershipChanged = true
             }
@@ -261,6 +259,28 @@ final class SwiftDataGameProgressStore: LocalGameProgressStore {
         stagingRevision &+= 1
         pendingStageTask?.cancel()
         pendingStageTask = nil
+    }
+
+    /// 저장 행의 snapshot을 분류한다. 지원하지 않는 버전은 payload 없이 버전 번호만 기록한다.
+    private func classify(_ progress: PuzzleProgress) -> GameStateSnapshot.RestoreResult {
+        let result = GameStateSnapshot.restore(from: progress.snapshotData)
+        if case .unsupportedVersion(let version) = result {
+            Self.logger.notice("Preserving progress snapshot with unsupported version \(version, privacy: .public)")
+        }
+        return result
+    }
+
+    /// 활성 진행 정리(새 게임 교체·판 규칙 변경)에서 지워도 되는 행: 손상 행과 복원된 비종료 행.
+    /// 복원된 terminal 행과 지원하지 않는 버전의 행은 보존한다.
+    private func isDiscardableWhenClearingActive(_ progress: PuzzleProgress) -> Bool {
+        switch classify(progress) {
+        case .corrupted:
+            return true
+        case .restored(let state):
+            return !(state.isCompleted || state.isFailed)
+        case .unsupportedVersion:
+            return false
+        }
     }
 
     /// 기존 행 갱신이면 false, 새 행을 삽입하면 true를 반환한다.

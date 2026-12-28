@@ -23,12 +23,6 @@ final class sudokuUITests: XCTestCase {
     }
 
     @MainActor
-    func testExample() throws {
-        let app = makeApp()
-        app.launch()
-    }
-
-    @MainActor
     func testSettingsShowsOnlyImplementedControls() throws {
         let app = makeApp()
         app.launch()
@@ -50,6 +44,11 @@ final class sudokuUITests: XCTestCase {
         XCTAssertTrue(darkTheme.waitForExistence(timeout: 10))
         darkTheme.tap()
         XCTAssertTrue(waitForPickerValue(themePicker, "다크"))
+
+        app.swipeUp()
+        XCTAssertTrue(app.descendants(matching: .any)["settings_support_link"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["settings_privacy_policy_link"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["settings_app_version"].exists)
     }
 
     @MainActor
@@ -105,14 +104,12 @@ final class sudokuUITests: XCTestCase {
 
     @MainActor
     private func makeApp() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchEnvironment["SUDOKU_UI_TESTING"] = "1"
-        return app
+        XCUIApplication.sudokuUITestApp()
     }
 
     @MainActor
     private func openRecordsDifficultyPicker(_ app: XCUIApplication) throws -> XCUIElement {
-        let recordsTab = app.tabBars.buttons["내 기록"]
+        let recordsTab = app.tabBars.buttons["기록"]
         XCTAssertTrue(recordsTab.waitForExistence(timeout: 10))
         recordsTab.tap()
 
@@ -172,13 +169,5 @@ final class sudokuUITests: XCTestCase {
             usleep(200_000)
         }
         return isOnScreen(app, identifier)
-    }
-
-    @MainActor
-    func testLaunchPerformance() throws {
-        // This measures how long it takes to launch your application.
-        measure(metrics: [XCTApplicationLaunchMetric()]) {
-            makeApp().launch()
-        }
     }
 }

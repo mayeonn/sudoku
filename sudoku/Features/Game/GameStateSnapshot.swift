@@ -1,13 +1,18 @@
 // GameStateSnapshot.swift
 // sudoku
 //
-// 출시 전 개발 단계의 현재 저장 포맷. 과거 개발 빌드의 snapshot은 마이그레이션하지 않으며,
-// 포맷이 바뀐 빌드는 앱을 삭제하고 새로 설치한다.
+// public v1에서 처음 공개되는 진행 snapshot 포맷. v1 출시 전 개발 포맷은 마이그레이션하지
+// 않으며, 이후 포맷 변경은 publicV1Version fixture를 출발점으로 명시적으로 마이그레이션한다.
+//
+// 비파괴 복원 계약: 저장소는 `.corrupted`만 삭제한다. 따라서 공개된 버전의 `restoreState()`
+// 불변식을 더 엄격하게 바꾸지 않는다. 바꿔야 하면 버전을 올리고 이전 버전 변환을 추가한다.
+// 그렇지 않으면 이미 저장된 정상 payload가 손상으로 분류돼 삭제된다.
 
 import Foundation
 
 nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
-    static let currentVersion = 7
+    static let publicV1Version = 7
+    static let currentVersion = publicV1Version
 
     var version: Int
     var attemptID: String
@@ -67,8 +72,38 @@ nonisolated struct GameStateSnapshot: Codable, Equatable, Sendable {
         hasRecordedCompletion = state.hasRecordedCompletion
     }
 
-    @MainActor static func restoreState(from data: Data) throws -> GameState? {
-        try JSONDecoder().decode(GameStateSnapshot.self, from: data).restoreState()
+    /// 저장된 payload의 복원 결과. 지원하지 않는 버전과 실제 손상을 구분해 저장소가 비파괴
+    /// 정책을 적용할 수 있게 한다.
+    enum RestoreResult: Equatable {
+        case restored(GameState)
+        /// 형식은 읽을 수 있지만 이 빌드가 복원하지 못하는 버전. 상위 버전(downgrade·변환 누락)과
+        /// 하위 버전 모두 포함한다. 보존해야 하며 삭제 대상이 아니다.
+        case unsupportedVersion(Int)
+        /// `version`이 없거나 정수가 아니거나, 현재 버전인데 decode·불변식 검증에 실패한 payload.
+        case corrupted
+    }
+
+    /// 먼저 경량 envelope로 `version`만 읽고, 현재 버전일 때만 전체 decode와 불변식 검증을 한다.
+    @MainActor static func restore(from data: Data) -> RestoreResult {
+        guard let envelope = try? JSONDecoder().decode(VersionEnvelope.self, from: data) else {
+            return .corrupted
+        }
+        guard envelope.version == currentVersion else {
+            return .unsupportedVersion(envelope.version)
+        }
+        guard
+            let snapshot = try? JSONDecoder().decode(GameStateSnapshot.self, from: data),
+            let state = snapshot.restoreState()
+        else {
+            return .corrupted
+        }
+        return .restored(state)
+    }
+
+    /// 모든 snapshot 포맷이 영구히 유지하는 계약: 최상위 `version: Int` 키. 포맷을 어떻게 바꾸든
+    /// 이 키의 이름과 타입은 바꾸지 않는다.
+    private struct VersionEnvelope: Decodable {
+        let version: Int
     }
 
     @MainActor func restoreState() -> GameState? {

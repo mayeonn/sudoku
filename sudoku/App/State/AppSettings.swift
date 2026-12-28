@@ -1,4 +1,5 @@
 import Observation
+import os
 
 @MainActor
 @Observable
@@ -20,17 +21,33 @@ final class AppSettings {
     }
 
     @ObservationIgnored private let storage: any AppSettingsStorage
+    /// 저장소에 이 빌드가 지원하지 않는 버전의 설정이 있으면 true. 그 payload는 이후 빌드가 복원할
+    /// 수 있도록 덮어쓰지 않고, 이번 실행의 변경은 메모리에만 반영한다(비파괴 복원 정책).
+    /// 손상된 payload(decode 실패)는 보존 대상이 아니므로 다음 변경에서 현재 포맷으로 교체한다.
+    @ObservationIgnored private let preservesUnsupportedStoredSettings: Bool
+
+    private static let logger = Logger(subsystem: "com.mayeonn.sudoku", category: "Persistence")
 
     init(storage: any AppSettingsStorage) {
         self.storage = storage
 
         let snapshot: AppSettingsSnapshot?
+        var preservesUnsupported = false
         do {
             let loaded = try storage.load()
-            snapshot = loaded?.version == AppSettingsSnapshot.currentVersion ? loaded : nil
+            if let loaded, loaded.version != AppSettingsSnapshot.currentVersion {
+                snapshot = nil
+                preservesUnsupported = true
+                Self.logger.notice(
+                    "Preserving app settings with unsupported version \(loaded.version, privacy: .public)"
+                )
+            } else {
+                snapshot = loaded
+            }
         } catch {
             snapshot = nil
         }
+        preservesUnsupportedStoredSettings = preservesUnsupported
 
         theme = snapshot.flatMap { Theme(rawValue: $0.themeRaw ?? "") } ?? .system
         hapticEnabled = snapshot?.hapticEnabled ?? true
@@ -49,7 +66,7 @@ final class AppSettings {
     }
 
     private func persistIfChanged<Value: Equatable>(from oldValue: Value, to newValue: Value) {
-        guard oldValue != newValue else { return }
+        guard oldValue != newValue, !preservesUnsupportedStoredSettings else { return }
         try? storage.save(snapshot)
     }
 

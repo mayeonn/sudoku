@@ -11,6 +11,21 @@ import Testing
 
 @MainActor
 struct PersistentStoreSeparationTests {
+    /// 현재 최신 schema가 public v1이라는 사실을 고정한다. `UserDataSchemaV2`와 migration stage를
+    /// 추가하면 이 테스트는 의도적으로 실패하므로, 최신 schema·plan 구성에 맞게 함께 갱신한다.
+    /// public v1 데이터의 복원 보장은 `PublicV1MigrationRegressionTests`가 소유한다.
+    @Test func userDataContainerUsesPublicV1SchemaAndMigrationPlan() throws {
+        let container = try UserDataContainer.inMemory()
+
+        #expect(UserDataSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
+        #expect(container.schema.version == UserDataSchemaV1.versionIdentifier)
+        #expect(container.migrationPlan != nil)
+        #expect(UserDataMigrationPlan.schemas.count == 1)
+        #expect(UserDataMigrationPlan.schemas[0] == UserDataSchemaV1.self)
+        #expect(UserDataMigrationPlan.stages.isEmpty)
+        #expect(entityNames(of: container) == ["GameRecord", "PuzzleProgress"])
+    }
+
     @Test func storesUseSeparateURLsSchemasAndBackupPolicies() throws {
         let layout = try makeTemporaryLayout()
         defer { removeTemporaryLayout(layout) }

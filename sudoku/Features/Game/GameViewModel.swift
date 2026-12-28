@@ -76,6 +76,11 @@ final class GameViewModel {
     private(set) var headerViewState = GameHeaderViewState.empty
     private(set) var resultPresentation: GameResultPresentation?
     private(set) var terminalExitErrorMessage: String?
+    /// 진행 중인 판의 마지막 명시적 저장(`saveProgress`)이 실패해 디스크의 진행이 화면보다 뒤처졌는지.
+    /// 입력 중 보조 저장(stage)의 실패는 다음 명시적 저장이 덮으므로 이 값을 바꾸지 않는다.
+    private(set) var hasUnsavedProgress = false
+    /// 사용자가 게임을 닫으려 했지만 명시적 저장이 실패해 확인이 필요한지.
+    private(set) var isExitSaveFailurePresented = false
     @ObservationIgnored private var requiresTerminalRetryBeforeExit = false
     private(set) var hintSession: HintSession? {
         didSet { synchronizePresentation() }
@@ -546,12 +551,44 @@ final class GameViewModel {
         state.elapsedSeconds += 1
         self.state = state
         if state.elapsedSeconds.isMultiple(of: 10) {
-            stageProgress()
+            // 명시적 저장이 실패한 상태면 10초마다 명시적 저장을 다시 시도한다. 입력 경로에서는
+            // 재시도하지 않아 저장 실패가 Long Press 판정 지연으로 번지지 않게 한다.
+            if hasUnsavedProgress {
+                saveProgress()
+            } else {
+                stageProgress()
+            }
         }
     }
 
+    /// scene이 background·inactive로 전환될 때의 명시적 저장. 이 시점에는 안내를 띄울 수 없으므로
+    /// 실패는 `hasUnsavedProgress`로 남기고 다시 활성화될 때 재시도한다.
     func pauseTimerAndSave() {
         saveProgress()
+    }
+
+    /// scene이 다시 active가 되면 이전 명시적 저장 실패를 재시도한다. 여전히 실패하면 화면에 안내가 남는다.
+    func handleSceneActivated() {
+        guard hasUnsavedProgress else { return }
+        saveProgress()
+    }
+
+    /// 사용자가 게임 닫기를 요청했다. 진행 중인 판은 닫기 전에 명시적으로 저장하고, 실패하면 확인을
+    /// 요청한다. 종료된 판은 terminal checkpoint와 홈 복구 경로가 내구성을 소유하므로 바로 닫는다.
+    /// - Returns: 지금 닫아도 되면 true.
+    func prepareForUserExit() -> Bool {
+        guard isPlayable else { return true }
+        if saveProgress() {
+            isExitSaveFailurePresented = false
+            return true
+        }
+        isExitSaveFailurePresented = true
+        return false
+    }
+
+    /// 저장 실패 확인을 닫는다. "저장하지 않고 닫기"를 고른 경우에도 마지막 성공 저장 지점은 남는다.
+    func dismissExitSaveFailure() {
+        isExitSaveFailurePresented = false
     }
 
     /// 결과 화면을 닫기 전에 최초 terminal checkpoint 실패만 한 번 더 시도한다.
@@ -799,10 +836,30 @@ final class GameViewModel {
         try? progressStore.stageProgress(state)
     }
 
-    private func saveProgress() {
-        guard !state.isCompleted, !state.isFailed else { return }
-        try? progressStore.saveProgress(state)
+    /// 진행 중인 판의 명시적 내구화. 실패를 버리지 않고 `hasUnsavedProgress`로 남겨 재시도·안내
+    /// 경로가 관찰하게 한다.
+    /// - Returns: 저장했거나 저장할 진행이 없으면(종료된 판) true.
+    @discardableResult
+    private func saveProgress() -> Bool {
+        guard !state.isCompleted, !state.isFailed else {
+            // 종료된 판의 내구성은 terminal checkpoint(`requiresTerminalRetryBeforeExit`)가 소유한다.
+            hasUnsavedProgress = false
+            return true
+        }
+        do {
+            try progressStore.saveProgress(state)
+            hasUnsavedProgress = false
+            return true
+        } catch {
+            if !hasUnsavedProgress {
+                Self.persistenceLogger.error("Explicit progress save failed: \(String(describing: error))")
+            }
+            hasUnsavedProgress = true
+            return false
+        }
     }
+
+    private static let persistenceLogger = Logger(subsystem: "com.mayeonn.sudoku", category: "Persistence")
 
     private func recordCompletionIfNeeded() {
         finalizeTerminalGameIfNeeded()
@@ -816,6 +873,8 @@ final class GameViewModel {
     /// 점수 계산·기록 플래그·삭제 실패 재시도 순서는 UseCase가 단독으로 소유한다.
     private func finalizeTerminalGameIfNeeded() {
         guard state.isCompleted || state.isFailed else { return }
+        // 종료 뒤의 내구성은 terminal checkpoint가 소유한다. 진행 중 판의 저장 실패 안내는 내린다.
+        hasUnsavedProgress = false
         let result = FinalizeTerminalGameUseCase(
             progressStore: progressStore,
             recordStore: recordStore

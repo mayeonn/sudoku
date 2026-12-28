@@ -86,36 +86,77 @@ nonisolated enum GameRecordConversionError: Error, Equatable {
     case invalidScoreFormulaVersion(Int)
 }
 
-@Model
-final class GameRecord {
-    /// attemptID. `state.attemptID`를 그대로 쓴다.
-    @Attribute(.unique) var id: String
-    var puzzleID: String
-    /// canonical 골격은 여러 attempt가 공유할 수 있으므로 unique가 아니다.
-    var skeletonID: String?
-    var difficultyRaw: Int
-    var elapsedSeconds: Int
-    var mistakeCount: Int
-    var hintsUsed: Int
-    var completedAt: Date
-    var requiresGuessing: Bool
-    var score: Int
-    var mistakeLimit: Int?
-    var scoreFormulaVersionRaw: Int
+extension UserDataSchemaV1 {
+    /// 공개 v1 완료 기록 행의 저장 형태. 저장 속성과 primitive designated init만 둔다. 도메인
+    /// 변환은 현재 모델 alias의 extension이 소유하므로 다음 공개 schema가 생겨도 이 선언을
+    /// 그대로 보존할 수 있다.
+    @Model
+    final class GameRecord {
+        /// attemptID. 완료 기록의 멱등 키.
+        @Attribute(.unique) var id: String
+        var puzzleID: String
+        /// canonical 골격은 여러 attempt가 공유할 수 있으므로 unique가 아니다.
+        var skeletonID: String?
+        var difficultyRaw: Int
+        var elapsedSeconds: Int
+        var mistakeCount: Int
+        var hintsUsed: Int
+        var completedAt: Date
+        var requiresGuessing: Bool
+        var score: Int
+        var mistakeLimit: Int?
+        var scoreFormulaVersionRaw: Int
 
-    init(record: CompletedGameRecord) {
-        id = record.id
-        puzzleID = record.puzzleID
-        skeletonID = record.skeletonID
-        difficultyRaw = record.difficulty.rawValue
-        elapsedSeconds = record.elapsedSeconds
-        mistakeCount = record.mistakeCount
-        hintsUsed = record.hintsUsed
-        completedAt = record.completedAt
-        requiresGuessing = record.requiresGuessing
-        score = record.score
-        mistakeLimit = record.mistakeLimit
-        scoreFormulaVersionRaw = record.scoreFormulaVersion.rawValue
+        init(
+            id: String,
+            puzzleID: String,
+            skeletonID: String?,
+            difficultyRaw: Int,
+            elapsedSeconds: Int,
+            mistakeCount: Int,
+            hintsUsed: Int,
+            completedAt: Date,
+            requiresGuessing: Bool,
+            score: Int,
+            mistakeLimit: Int?,
+            scoreFormulaVersionRaw: Int
+        ) {
+            self.id = id
+            self.puzzleID = puzzleID
+            self.skeletonID = skeletonID
+            self.difficultyRaw = difficultyRaw
+            self.elapsedSeconds = elapsedSeconds
+            self.mistakeCount = mistakeCount
+            self.hintsUsed = hintsUsed
+            self.completedAt = completedAt
+            self.requiresGuessing = requiresGuessing
+            self.score = score
+            self.mistakeLimit = mistakeLimit
+            self.scoreFormulaVersionRaw = scoreFormulaVersionRaw
+        }
+    }
+}
+
+/// 앱의 현재 UserData 모델 이름. 새 공개 schema가 추가될 때 alias와 아래 도메인 변환을 최신
+/// 타입으로 옮기고, 이전 버전 타입은 migration 전용으로 그대로 보존한다.
+typealias GameRecord = UserDataSchemaV1.GameRecord
+
+extension GameRecord {
+    convenience init(record: CompletedGameRecord) {
+        self.init(
+            id: record.id,
+            puzzleID: record.puzzleID,
+            skeletonID: record.skeletonID,
+            difficultyRaw: record.difficulty.rawValue,
+            elapsedSeconds: record.elapsedSeconds,
+            mistakeCount: record.mistakeCount,
+            hintsUsed: record.hintsUsed,
+            completedAt: record.completedAt,
+            requiresGuessing: record.requiresGuessing,
+            score: record.score,
+            mistakeLimit: record.mistakeLimit,
+            scoreFormulaVersionRaw: record.scoreFormulaVersion.rawValue
+        )
     }
 
     func completedRecord() throws -> CompletedGameRecord {
