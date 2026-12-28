@@ -4,6 +4,7 @@
 // Board 및 Cell 모델의 단위 테스트.
 
 import Testing
+
 @testable import sudoku
 
 struct BoardTests {

@@ -45,7 +45,8 @@ struct GameBoardViewState: Equatable {
     init(
         state: GameState?,
         canUndo: Bool,
-        canUseHint: Bool
+        canUseHint: Bool,
+        numberHighlightEnabled: Bool
     ) {
         guard let state else {
             self = .empty
@@ -67,24 +68,26 @@ struct GameBoardViewState: Equatable {
         remainingCounts = Dictionary(
             uniqueKeysWithValues: (1...9).map { ($0, max(9 - (placed[$0] ?? 0), 0)) }
         )
-        completedNumbers = Set((1...9).filter { number in
-            (0..<81).filter { state.solutionBoard[$0] == number }.allSatisfy {
-                state.values[$0] == number
-            }
-        })
+        completedNumbers = Set(
+            (1...9).filter { number in
+                (0..<81).filter { state.solutionBoard[$0] == number }.allSatisfy {
+                    state.values[$0] == number
+                }
+            })
         let relatedIndices = Set(
             state.selectedIndices.flatMap { index in
                 Board.peers(row: index / 9, column: index % 9)
             }
         )
         let sameNumberIndices: Set<Int>
-        if let number = state.highlightedNumber {
+        if numberHighlightEnabled, let number = state.highlightedNumber {
             sameNumberIndices = Set((0..<81).filter { state.values[$0] == number })
             pencilMarkHighlight = PencilMarkHighlight(
                 number: number,
-                cellIndices: Set((0..<81).filter {
-                    state.values[$0] == nil && state.pencilMarks[$0].contains(number)
-                })
+                cellIndices: Set(
+                    (0..<81).filter {
+                        state.values[$0] == nil && state.pencilMarks[$0].contains(number)
+                    })
             )
         } else {
             sameNumberIndices = []
@@ -142,4 +145,59 @@ struct GameHeaderViewState: Equatable {
         elapsedTimeText: "00:00",
         score: 0
     )
+}
+
+/// 완료와 실패를 하나의 상호 배타적인 결과 화면 값으로 투영한다.
+/// 저장 상태를 그대로 View에 노출하지 않고, 실패에는 점수가 존재하지 않게 타입으로 제한한다.
+struct GameResultPresentation: Equatable, Identifiable {
+    enum Outcome: Equatable {
+        case completed(finalScore: Int)
+        case failed
+    }
+
+    let id: String
+    let outcome: Outcome
+    let difficulty: Difficulty
+    let elapsedTimeText: String
+    let mistakeCount: Int
+    let mistakeLimit: Int?
+    let hintCount: Int
+
+    init(
+        id: String,
+        outcome: Outcome,
+        difficulty: Difficulty,
+        elapsedTimeText: String,
+        mistakeCount: Int,
+        mistakeLimit: Int?,
+        hintCount: Int
+    ) {
+        self.id = id
+        self.outcome = outcome
+        self.difficulty = difficulty
+        self.elapsedTimeText = elapsedTimeText
+        self.mistakeCount = mistakeCount
+        self.mistakeLimit = mistakeLimit
+        self.hintCount = hintCount
+    }
+
+    init?(state: GameState) {
+        guard state.isCompleted != state.isFailed else { return nil }
+
+        id = state.attemptID
+        outcome =
+            state.isCompleted
+            ? .completed(finalScore: ScoreCalculator.score(for: state))
+            : .failed
+        difficulty = state.difficulty
+        elapsedTimeText = ElapsedTimeFormatter.string(seconds: state.elapsedSeconds)
+        mistakeCount = state.mistakeCount
+        mistakeLimit = state.mistakeLimit
+        hintCount = state.hintsUsed
+    }
+
+    var mistakeText: String {
+        guard let mistakeLimit else { return "\(mistakeCount)" }
+        return "\(mistakeCount)/\(mistakeLimit)"
+    }
 }

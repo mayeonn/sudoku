@@ -335,7 +335,9 @@ nonisolated enum Solver {
     /// exhausted: nodeLimit 도달 시 반환. 유일해로 간주하지 않는다.
     ///
     /// 취소(6-3a): 진입 즉시 확인하고, 카운팅 재귀 노드 경계에서도 확인한다.
-    nonisolated static func countSolutions(board: Board, upTo: Int = 2, nodeLimit: Int = 100_000) throws -> SolutionCount {
+    nonisolated static func countSolutions(board: Board, upTo: Int = 2, nodeLimit: Int = 100_000) throws
+        -> SolutionCount
+    {
         try Task.checkCancellation()
         // 사전 유효성 검사: 이미 배치된 값의 충돌 탐지
         if !isConsistent(board: board) { return .zero }

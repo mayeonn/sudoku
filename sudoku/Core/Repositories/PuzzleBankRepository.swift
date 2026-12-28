@@ -9,8 +9,8 @@
 // 파일은 아니다.
 
 import Foundation
-import os
 import SwiftData
+import os
 
 @MainActor
 protocol PuzzleBankRepository {

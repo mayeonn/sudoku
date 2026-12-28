@@ -7,6 +7,7 @@
 
 import CoreGraphics
 import Testing
+
 @testable import sudoku
 
 struct GameInputGeometryTests {
@@ -183,8 +184,8 @@ struct GameInputGeometryTests {
 
         // 새 드래그 시작(첫 셀 B) → 교체.
         selection = GameInputGeometry.updatedSelection(current: selection, action: .dragBegin, index: 40)  // B
-        selection = GameInputGeometry.updatedSelection(current: selection, action: .dragMove, index: 41)   // C
-        selection = GameInputGeometry.updatedSelection(current: selection, action: .dragMove, index: 42)   // D
+        selection = GameInputGeometry.updatedSelection(current: selection, action: .dragMove, index: 41)  // C
+        selection = GameInputGeometry.updatedSelection(current: selection, action: .dragMove, index: 42)  // D
         #expect(selection == [40, 41, 42])
         #expect(!selection.contains(0))
     }

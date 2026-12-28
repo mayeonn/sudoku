@@ -4,6 +4,7 @@
 // PuzzleGenerator 퍼즐 생성, 변환, 유일해, bounded 정책 테스트.
 
 import Testing
+
 @testable import sudoku
 
 struct PuzzleGeneratorTests {
@@ -60,8 +61,9 @@ struct PuzzleGeneratorTests {
         // puzzle의 given 값이 solution과 일치하는지 확인
         for i in 0..<81 {
             if let puzzleValue = generated.puzzle.cells[i].value {
-                #expect(puzzleValue == generated.solution.cells[i].value,
-                        "인덱스 \(i)의 given 값이 solution과 일치해야 함")
+                #expect(
+                    puzzleValue == generated.solution.cells[i].value,
+                    "인덱스 \(i)의 given 값이 solution과 일치해야 함")
             }
         }
     }
@@ -186,15 +188,16 @@ struct PuzzleGeneratorTests {
         let cases: [(Difficulty, UInt64)] = [
             (.easy, 1),
             (.normal, 1),
-            (.hard, 9)
+            (.hard, 9),
         ]
         for (difficulty, seed) in cases {
             var rng = SeededRandomNumberGenerator(seed: seed)
             let generated = try PuzzleGenerator.generate(difficulty: difficulty, rng: &rng)
 
             // 요청 난이도와 실제 판정 난이도가 정확히 일치
-            #expect(generated.difficulty == difficulty,
-                    "seed \(seed)는 \(difficulty)를 생성해야 함, 실제=\(generated.difficulty)")
+            #expect(
+                generated.difficulty == difficulty,
+                "seed \(seed)는 \(difficulty)를 생성해야 함, 실제=\(generated.difficulty)")
             // 논리만으로 완결(backtracking 불필요)
             #expect(generated.analysis.outcome == .solvedLogically)
             #expect(generated.analysis.requiresGuessing == false)

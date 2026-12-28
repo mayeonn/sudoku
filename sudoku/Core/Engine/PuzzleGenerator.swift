@@ -441,7 +441,7 @@ nonisolated enum PuzzleGenerator {
                     removed -= 1
                     removedCells.removeLast()
                 }
-                // analysis.difficulty < difficulty: 아직 쉬움 → 계속 제거해 난이도를 올린다.
+            // analysis.difficulty < difficulty: 아직 쉬움 → 계속 제거해 난이도를 올린다.
 
             case .solvedUsingBacktracking:
                 // 추측 필요. add-back 수리로 논리 완결 목표 후보를 시도한다:
@@ -449,8 +449,10 @@ nonisolated enum PuzzleGenerator {
                 // 그 지점이 목표 등급이면 논리 완결 목표로 즉시 채택한다.
                 // 추측 보드 자체의 논리 부분 등급과 무관하게 시도한다(add-back 경로가
                 // 목표 등급 논리 완결 구간을 지날 수 있다).
-                if let repaired = try repairToLogical(from: puzzle, removedCells: removedCells,
-                                                  target: difficulty) {
+                if let repaired = try repairToLogical(
+                    from: puzzle, removedCells: removedCells,
+                    target: difficulty)
+                {
                     return RemovalResult(puzzle: repaired, guessingCandidate: guessingCandidate)
                 }
                 // 수리 실패. 목표 등급이면 fallback 슬롯에 최초 1회 보관.

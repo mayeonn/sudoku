@@ -38,6 +38,8 @@ final class HomeViewModel {
     /// 가장 최근 새 게임 준비 worker. 난이도 중복 탭을 막고 테스트가 임의 sleep 없이
     /// 실제 claim 완료를 기다릴 수 있게 읽기만 노출한다.
     @ObservationIgnored private(set) var newGameTask: Task<NewGameWorkerOutcome, Never>?
+    /// 가장 최근 요청의 MainActor 게시 완료까지 기다리는 테스트·수명 경계.
+    @ObservationIgnored private(set) var newGameCompletionTask: Task<Void, Never>?
     @ObservationIgnored private var newGameToken: UUID?
 
     @ObservationIgnored private var progressRepository: (any GameProgressRepository)?
@@ -85,10 +87,12 @@ final class HomeViewModel {
         }
     }
 
-    func presentDifficultySheet() {
-        guard newGameTask == nil else { return }
+    @discardableResult
+    func presentDifficultySheet() -> Bool {
+        guard newGameTask == nil, !isDifficultySheetPresented else { return false }
         newGameErrorMessage = nil
         isDifficultySheetPresented = true
+        return true
     }
 
     func dismissDifficultySheet() {
@@ -100,7 +104,7 @@ final class HomeViewModel {
         difficulty: Difficulty,
         mistakeLimit: Int?,
         errorMode: GameErrorMode,
-        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> PlayablePuzzle
+        puzzleFactory: @escaping PuzzleFactory
     ) {
         guard progressRepository != nil, newGameTask == nil else { return }
 
@@ -131,16 +135,17 @@ final class HomeViewModel {
         }
         newGameTask = task
 
-        // worker 자체를 취소 handle로 보존하고, 별도 monitor는 완료 게시만 담당한다.
-        Task { @MainActor [weak self] in
+        // worker 자체는 취소 handle, completion task는 MainActor 게시 완료 handle이다.
+        newGameCompletionTask = Task { @MainActor [weak self] in
             let outcome = await task.value
-            let result = self?.finishNewGamePreparation(
-                outcome: outcome,
-                token: token,
-                difficulty: difficulty,
-                mistakeLimit: mistakeLimit,
-                errorMode: errorMode
-            ) ?? "discarded"
+            let result =
+                self?.finishNewGamePreparation(
+                    outcome: outcome,
+                    token: token,
+                    difficulty: difficulty,
+                    mistakeLimit: mistakeLimit,
+                    errorMode: errorMode
+                ) ?? "discarded"
             signposter.endInterval(
                 "GameStart",
                 gameStartInterval,
@@ -156,14 +161,9 @@ final class HomeViewModel {
         isPreparingNewGame = false
     }
 
-    /// 테스트가 실제 worker뿐 아니라 MainActor 완료 게시까지 결정적으로 기다리는 경계다.
-    /// 임의 sleep으로 monitor scheduling을 추측하지 않는다.
+    /// 가장 최근 요청의 worker와 MainActor 게시가 모두 끝날 때까지 기다린다.
     func waitForNewGamePreparation() async {
-        guard let task = newGameTask else { return }
-        _ = await task.value
-        while newGameToken != nil {
-            await Task.yield()
-        }
+        await newGameCompletionTask?.value
     }
 
     func clearPreparedGameDestination() {
@@ -211,6 +211,7 @@ final class HomeViewModel {
         isPreparingNewGame = false
         newGameTask = nil
         newGameToken = nil
+        newGameCompletionTask = nil
         return result
     }
 }

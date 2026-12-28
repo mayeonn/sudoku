@@ -11,30 +11,28 @@ struct RecordsView: View {
     @State private var selectedDifficulty = Difficulty.easy
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AppPalette.background.ignoresSafeArea()
+        ZStack {
+            AppPalette.background.ignoresSafeArea()
 
-                switch viewModel.loadState {
-                case .loading:
-                    ProgressView("기록 불러오는 중")
-                case .failed(let message):
-                    ContentUnavailableView {
-                        Label("기록을 불러올 수 없습니다", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("다시 시도", action: viewModel.refresh)
-                    }
-                case .loaded(let summary):
-                    recordsContent(summary)
+            switch viewModel.loadState {
+            case .loading:
+                ProgressView("기록 불러오는 중")
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("기록을 불러올 수 없습니다", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("다시 시도", action: viewModel.refresh)
                 }
+            case .loaded(let summary):
+                recordsContent(summary)
             }
-            .navigationTitle("내 기록")
-            .task { start() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { viewModel.sceneBecameActive() }
-            }
+        }
+        .navigationTitle("내 기록")
+        .task { start() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { viewModel.sceneBecameActive() }
         }
     }
 
@@ -52,8 +50,6 @@ struct RecordsView: View {
             .padding(.horizontal, AppStyle.screenPadding)
             .padding(.vertical, 10)
 
-            Divider()
-
             TabView(selection: $selectedDifficulty) {
                 ForEach(Difficulty.allCases) { difficulty in
                     ScrollView {
@@ -64,6 +60,7 @@ struct RecordsView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea(.container, edges: .bottom)
         }
         .background(AppPalette.background)
     }

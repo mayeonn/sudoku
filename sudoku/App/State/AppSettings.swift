@@ -1,19 +1,86 @@
-import SwiftUI
+import Observation
 
+@MainActor
 @Observable
 final class AppSettings {
-    var language: Language = .korean
-    var theme: Theme = .system
-    var soundEnabled: Bool = true
-    var hapticEnabled: Bool = true
-    var errorMode: ErrorMode = .immediate
-    var errorLimitEnabled: Bool = true
-    var numberHighlightEnabled: Bool = true
+    var language: Language {
+        didSet { persistIfChanged(from: oldValue, to: language) }
+    }
+    var theme: Theme {
+        didSet { persistIfChanged(from: oldValue, to: theme) }
+    }
+    var soundEnabled: Bool {
+        didSet { persistIfChanged(from: oldValue, to: soundEnabled) }
+    }
+    var hapticEnabled: Bool {
+        didSet { persistIfChanged(from: oldValue, to: hapticEnabled) }
+    }
+    var errorMode: ErrorMode {
+        didSet { persistIfChanged(from: oldValue, to: errorMode) }
+    }
+    var errorLimitEnabled: Bool {
+        didSet { persistIfChanged(from: oldValue, to: errorLimitEnabled) }
+    }
+    var numberHighlightEnabled: Bool {
+        didSet { persistIfChanged(from: oldValue, to: numberHighlightEnabled) }
+    }
 
-    /// 표시 언어.
-    /// `CaseIterable`은 힌트 문안 전수 테스트(`HintTechniqueCopyTests`)가 언어를 순회해
-    /// 언어가 추가될 때 빈 문안이 조용히 배포되는 것을 막기 위해 채택한다.
-    enum Language: CaseIterable { case korean, english }
-    enum Theme { case light, dark, system }
-    enum ErrorMode: Equatable { case immediate, manual }
+    @ObservationIgnored private let storage: any AppSettingsStorage
+
+    init(storage: any AppSettingsStorage) {
+        self.storage = storage
+
+        let snapshot: AppSettingsSnapshot?
+        do {
+            let loaded = try storage.load()
+            snapshot = loaded?.version == AppSettingsSnapshot.currentVersion ? loaded : nil
+        } catch {
+            snapshot = nil
+        }
+
+        language = snapshot.flatMap { Language(rawValue: $0.languageRaw ?? "") } ?? .korean
+        theme = snapshot.flatMap { Theme(rawValue: $0.themeRaw ?? "") } ?? .system
+        soundEnabled = snapshot?.soundEnabled ?? true
+        hapticEnabled = snapshot?.hapticEnabled ?? true
+        errorMode = snapshot.flatMap { ErrorMode(rawValue: $0.errorModeRaw ?? "") } ?? .immediate
+        errorLimitEnabled = snapshot?.errorLimitEnabled ?? true
+        numberHighlightEnabled = snapshot?.numberHighlightEnabled ?? true
+    }
+
+    static func transient() -> AppSettings {
+        AppSettings(storage: TransientAppSettingsStorage())
+    }
+
+    enum Language: String, Codable, CaseIterable {
+        case korean
+        case english
+    }
+
+    enum Theme: String, Codable, CaseIterable {
+        case system
+        case light
+        case dark
+    }
+
+    enum ErrorMode: String, Codable, CaseIterable {
+        case immediate
+        case manual
+    }
+
+    private func persistIfChanged<Value: Equatable>(from oldValue: Value, to newValue: Value) {
+        guard oldValue != newValue else { return }
+        try? storage.save(snapshot)
+    }
+
+    private var snapshot: AppSettingsSnapshot {
+        AppSettingsSnapshot(
+            languageRaw: language.rawValue,
+            themeRaw: theme.rawValue,
+            soundEnabled: soundEnabled,
+            hapticEnabled: hapticEnabled,
+            errorModeRaw: errorMode.rawValue,
+            errorLimitEnabled: errorLimitEnabled,
+            numberHighlightEnabled: numberHighlightEnabled
+        )
+    }
 }

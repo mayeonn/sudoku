@@ -6,6 +6,11 @@
 /// 완료 점수 계산과 기록 여부 갱신을 호출자가 선택하지 못하게 하는 것이 핵심이다.
 /// 기록이나 진행 삭제가 실패하면 갱신된 터미널 상태를 다시 저장해 다음 진입에서
 /// 같은 UseCase로 재시도할 수 있게 한다.
+struct TerminalGameFinalizationResult {
+    let state: GameState
+    let requiresRetryBeforeExit: Bool
+}
+
 @MainActor
 struct FinalizeTerminalGameUseCase {
     private let progressRepository: any GameProgressRepository
@@ -19,10 +24,22 @@ struct FinalizeTerminalGameUseCase {
         self.recordRepository = recordRepository
     }
 
-    /// - Returns: 완료 기록 여부가 반영된 최신 상태.
+    /// 기존 호출자는 최신 상태만 사용한다. 결과 화면처럼 종료 전 내구화 여부가 필요한 호출자는
+    /// `executeReportingStatus`를 사용한다.
     @discardableResult
     func execute(state: GameState, userID: String?) -> GameState {
-        guard state.isCompleted || state.isFailed else { return state }
+        executeReportingStatus(state: state, userID: userID).state
+    }
+
+    /// - Returns: 완료 기록 여부가 반영된 최신 상태와, 화면을 닫기 전에 terminal checkpoint를
+    ///   다시 시도해야 하는지 여부.
+    func executeReportingStatus(
+        state: GameState,
+        userID: String?
+    ) -> TerminalGameFinalizationResult {
+        guard state.isCompleted || state.isFailed else {
+            return TerminalGameFinalizationResult(state: state, requiresRetryBeforeExit: false)
+        }
 
         var terminalState = state
 
@@ -31,16 +48,26 @@ struct FinalizeTerminalGameUseCase {
         do {
             try progressRepository.saveProgress(terminalState)
         } catch {
-            return terminalState
+            return TerminalGameFinalizationResult(
+                state: terminalState,
+                requiresRetryBeforeExit: true
+            )
         }
 
         do {
             if terminalState.isCompleted, !terminalState.hasRecordedCompletion {
-                guard let record = CompletedGameRecord(
-                    state: terminalState,
-                    userID: userID,
-                    score: ScoreCalculator.score(for: terminalState)
-                ) else { return terminalState }
+                guard
+                    let record = CompletedGameRecord(
+                        state: terminalState,
+                        userID: userID,
+                        score: ScoreCalculator.score(for: terminalState)
+                    )
+                else {
+                    return TerminalGameFinalizationResult(
+                        state: terminalState,
+                        requiresRetryBeforeExit: false
+                    )
+                }
                 try recordRepository.save(record)
                 terminalState.hasRecordedCompletion = true
             }
@@ -51,6 +78,9 @@ struct FinalizeTerminalGameUseCase {
             // repository의 완료 기록 멱등 키가 다음 기록 시 중복 insert를 막는다.
             try? progressRepository.saveProgress(terminalState)
         }
-        return terminalState
+        return TerminalGameFinalizationResult(
+            state: terminalState,
+            requiresRetryBeforeExit: false
+        )
     }
 }

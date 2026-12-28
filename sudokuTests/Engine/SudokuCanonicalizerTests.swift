@@ -16,7 +16,8 @@ struct SudokuCanonicalizerTests {
             for col in 0..<9 {
                 let value = ((row * 3 + row / 3 + col) % 9) + 1
                 let index = row * 9 + col
-                cells[index] = emptyIndices.contains(index)
+                cells[index] =
+                    emptyIndices.contains(index)
                     ? Cell()
                     : Cell(value: value, isGiven: true)
             }

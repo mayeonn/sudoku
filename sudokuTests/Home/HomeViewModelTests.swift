@@ -3,6 +3,7 @@
 
 import Foundation
 import Testing
+
 @testable import sudoku
 
 @MainActor
@@ -13,22 +14,30 @@ struct HomeViewModelTests {
             recordIDs: ["record-b", "record-a"]
         )
 
-        #expect(initial == HomePersistenceMembership(
-            progressIDs: ["older", "newer"],
-            recordIDs: ["record-a", "record-b"]
-        ))
-        #expect(initial != HomePersistenceMembership(
-            progressIDs: ["newer", "older", "inserted"],
-            recordIDs: ["record-a", "record-b"]
-        ))
-        #expect(initial != HomePersistenceMembership(
-            progressIDs: ["newer"],
-            recordIDs: ["record-a", "record-b"]
-        ))
-        #expect(initial != HomePersistenceMembership(
-            progressIDs: ["newer", "older"],
-            recordIDs: ["record-a", "record-b", "record-c"]
-        ))
+        #expect(
+            initial
+                == HomePersistenceMembership(
+                    progressIDs: ["older", "newer"],
+                    recordIDs: ["record-a", "record-b"]
+                ))
+        #expect(
+            initial
+                != HomePersistenceMembership(
+                    progressIDs: ["newer", "older", "inserted"],
+                    recordIDs: ["record-a", "record-b"]
+                ))
+        #expect(
+            initial
+                != HomePersistenceMembership(
+                    progressIDs: ["newer"],
+                    recordIDs: ["record-a", "record-b"]
+                ))
+        #expect(
+            initial
+                != HomePersistenceMembership(
+                    progressIDs: ["newer", "older"],
+                    recordIDs: ["record-a", "record-b", "record-c"]
+                ))
     }
 
     @Test func persistentTerminalSaveFailureIsAttemptedOncePerRefresh() {
@@ -50,6 +59,39 @@ struct HomeViewModelTests {
         #expect(progressRepository.saveCallCount == 1)
         #expect(progressRepository.deleteCallCount == 0)
         #expect(viewModel.progressLoadErrorMessage == nil)
+    }
+
+    @Test func refreshFinalizesCompletedRecordedAndFailedTerminalRows() {
+        var completed = Self.state(puzzleID: "completed")
+        completed.values[0] = completed.solutionBoard[0]
+        completed.isCompleted = true
+        completed.completedAt = Date(timeIntervalSince1970: 1_000)
+
+        var alreadyRecorded = completed
+        alreadyRecorded.attemptID = "already-recorded"
+        alreadyRecorded.puzzleID = "already-recorded"
+        alreadyRecorded.hasRecordedCompletion = true
+
+        let failed = Self.state(puzzleID: "failed", isFailed: true)
+        let progressRepository = FakeHomeProgressRepository(
+            restored: RestoredGameProgresses(
+                active: nil,
+                terminal: [completed, alreadyRecorded, failed]
+            )
+        )
+        let recordRepository = FakeHomeRecordRepository()
+        let viewModel = HomeViewModel()
+
+        viewModel.start(
+            progressRepository: progressRepository,
+            recordRepository: recordRepository,
+            userID: nil
+        )
+
+        #expect(recordRepository.records.map(\.id) == [completed.attemptID])
+        #expect(progressRepository.deleteCallCount == 3)
+        #expect(progressRepository.restored.terminal.isEmpty)
+        #expect(viewModel.restorableProgress == nil)
     }
 
     @Test func progressFailurePreservesContinueAndExplicitRetryRecovers() {
@@ -174,7 +216,7 @@ struct HomeViewModelTests {
         #expect(viewModel.newGameErrorMessage == "새 게임을 저장하지 못했습니다.")
     }
 
-    @Test func dismissingSheetCancelsPreparationAndPreservesExistingContinueTarget() async {
+    @Test func dismissingSheetCancelsPreparationAndPreservesExistingContinueTarget() async throws {
         let active = Self.state(puzzleID: "active")
         let progressRepository = FakeHomeProgressRepository(
             restored: RestoredGameProgresses(active: active, terminal: [])
@@ -185,6 +227,9 @@ struct HomeViewModelTests {
             recordRepository: FakeHomeRecordRepository(),
             userID: nil
         )
+        let started = CrossActorSignal()
+        let release = CrossActorSignal()
+        let cancellationObserved = CrossActorFlag()
 
         viewModel.presentDifficultySheet()
         viewModel.startNewGame(
@@ -192,14 +237,24 @@ struct HomeViewModelTests {
             mistakeLimit: 3,
             errorMode: .immediate,
             puzzleFactory: { _ in
-                try await Task.sleep(for: .seconds(60))
-                return Self.playablePuzzle()
+                started.signal()
+                do {
+                    try await release.wait(timeoutSeconds: 5, "factory release timeout")
+                    try Task.checkCancellation()
+                    return Self.playablePuzzle()
+                } catch is CancellationError {
+                    cancellationObserved.set(true)
+                    throw CancellationError()
+                }
             }
         )
-        let task = viewModel.newGameTask
+        let completion = viewModel.newGameCompletionTask
+        try await started.wait(timeoutSeconds: 5, "factory start timeout")
         viewModel.dismissDifficultySheet()
-        _ = await task?.value
+        release.signal()
+        await completion?.value
 
+        #expect(cancellationObserved.get())
         #expect(progressRepository.replaceCallCount == 0)
         #expect(viewModel.restorableProgress?.puzzleID == "active")
         #expect(viewModel.preparedGameState == nil)
@@ -207,25 +262,138 @@ struct HomeViewModelTests {
         #expect(!viewModel.isDifficultySheetPresented)
     }
 
-    @Test func continuingRestoredGameNeverCallsPuzzleFactory() async {
+    @Test func cancelledPreparationSuppressesPublishWhenFactoryIgnoresCancellation() async throws {
         let active = Self.state(puzzleID: "active")
         let progressRepository = FakeHomeProgressRepository(
             restored: RestoredGameProgresses(active: active, terminal: [])
         )
-        let probe = PuzzleFactoryProbe(puzzle: Self.playablePuzzle())
-        let model = GameViewModel(
-            requestedDifficulty: active.requestedDifficulty,
-            restoredState: active,
+        let viewModel = HomeViewModel()
+        viewModel.start(
             progressRepository: progressRepository,
             recordRepository: FakeHomeRecordRepository(),
-            puzzleFactory: { difficulty in await probe.make(difficulty: difficulty) }
+            userID: nil
         )
+        let started = CrossActorSignal()
+        let release = CrossActorSignal()
 
-        model.startIfNeeded()
+        viewModel.presentDifficultySheet()
+        viewModel.startNewGame(
+            difficulty: .easy,
+            mistakeLimit: 3,
+            errorMode: .immediate,
+            puzzleFactory: { _ in
+                started.signal()
+                try await release.wait(timeoutSeconds: 5, "factory release timeout")
+                return Self.playablePuzzle()
+            }
+        )
+        let completion = viewModel.newGameCompletionTask
+        try await started.wait(timeoutSeconds: 5, "factory start timeout")
+        viewModel.dismissDifficultySheet()
+        release.signal()
+        await completion?.value
 
-        #expect(await probe.callCount == 0)
-        #expect(model.generationTask == nil)
-        #expect(model.state?.attemptID == active.attemptID)
+        #expect(progressRepository.replaceCallCount == 0)
+        #expect(viewModel.restorableProgress?.puzzleID == "active")
+        #expect(viewModel.preparedGameState == nil)
+        #expect(viewModel.newGameErrorMessage == nil)
+    }
+
+    @Test func cancelledPreparationSuppressesLateOrdinaryFailure() async throws {
+        let progressRepository = FakeHomeProgressRepository(
+            restored: RestoredGameProgresses(active: Self.state(puzzleID: "active"), terminal: [])
+        )
+        let viewModel = HomeViewModel()
+        viewModel.start(
+            progressRepository: progressRepository,
+            recordRepository: FakeHomeRecordRepository(),
+            userID: nil
+        )
+        let started = CrossActorSignal()
+        let release = CrossActorSignal()
+
+        viewModel.presentDifficultySheet()
+        viewModel.startNewGame(
+            difficulty: .easy,
+            mistakeLimit: 3,
+            errorMode: .immediate,
+            puzzleFactory: { _ in
+                started.signal()
+                try await release.wait(timeoutSeconds: 5, "factory release timeout")
+                throw TestError.forced
+            }
+        )
+        let completion = viewModel.newGameCompletionTask
+        try await started.wait(timeoutSeconds: 5, "factory start timeout")
+        viewModel.dismissDifficultySheet()
+        release.signal()
+        await completion?.value
+
+        #expect(progressRepository.replaceCallCount == 0)
+        #expect(viewModel.newGameErrorMessage == nil)
+        #expect(viewModel.restorableProgress?.puzzleID == "active")
+    }
+
+    @Test func cancelledCompletionDoesNotClearNewPreparation() async throws {
+        let progressRepository = FakeHomeProgressRepository(
+            restored: RestoredGameProgresses(active: Self.state(puzzleID: "active"), terminal: [])
+        )
+        let viewModel = HomeViewModel()
+        viewModel.start(
+            progressRepository: progressRepository,
+            recordRepository: FakeHomeRecordRepository(),
+            userID: nil
+        )
+        let firstStarted = CrossActorSignal()
+        let firstRelease = CrossActorSignal()
+        let secondStarted = CrossActorSignal()
+        let secondRelease = CrossActorSignal()
+        let calls = CrossActorCounter()
+
+        let factory: PuzzleFactory = { _ in
+            if calls.incrementAndGet() == 1 {
+                firstStarted.signal()
+                try await firstRelease.wait(timeoutSeconds: 5, "first factory release timeout")
+            } else {
+                secondStarted.signal()
+                try await secondRelease.wait(timeoutSeconds: 5, "second factory release timeout")
+            }
+            return Self.playablePuzzle()
+        }
+
+        viewModel.presentDifficultySheet()
+        viewModel.startNewGame(
+            difficulty: .easy,
+            mistakeLimit: 3,
+            errorMode: .immediate,
+            puzzleFactory: factory
+        )
+        let firstCompletion = viewModel.newGameCompletionTask
+        try await firstStarted.wait(timeoutSeconds: 5, "first factory start timeout")
+        viewModel.dismissDifficultySheet()
+
+        viewModel.presentDifficultySheet()
+        viewModel.startNewGame(
+            difficulty: .normal,
+            mistakeLimit: nil,
+            errorMode: .manual,
+            puzzleFactory: factory
+        )
+        let secondCompletion = viewModel.newGameCompletionTask
+        try await secondStarted.wait(timeoutSeconds: 5, "second factory start timeout")
+
+        firstRelease.signal()
+        await firstCompletion?.value
+        #expect(viewModel.isPreparingNewGame)
+        #expect(viewModel.newGameTask != nil)
+        #expect(progressRepository.replaceCallCount == 0)
+
+        secondRelease.signal()
+        await secondCompletion?.value
+        #expect(progressRepository.replaceCallCount == 1)
+        #expect(viewModel.preparedGameState?.requestedDifficulty == .normal)
+        #expect(viewModel.preparedGameState?.mistakeLimit == nil)
+        #expect(viewModel.preparedGameState?.errorMode == .manual)
     }
 
     private static func state(puzzleID: String, isFailed: Bool = false) -> GameState {
@@ -299,8 +467,16 @@ private final class FakeHomeProgressRepository: GameProgressRepository {
         restored = RestoredGameProgresses(active: state, terminal: restored.terminal)
     }
 
+    func discardActiveProgresses() throws {
+        restored = RestoredGameProgresses(active: nil, terminal: restored.terminal)
+    }
+
     func deleteProgress(attemptID: String) throws {
         deleteCallCount += 1
+        restored = RestoredGameProgresses(
+            active: restored.active?.attemptID == attemptID ? nil : restored.active,
+            terminal: restored.terminal.filter { $0.attemptID != attemptID }
+        )
     }
 }
 
@@ -332,5 +508,58 @@ private actor PuzzleFactoryProbe {
     func make(difficulty: Difficulty) -> PlayablePuzzle {
         callCount += 1
         return puzzle
+    }
+}
+
+private struct HomeSignalTimeoutError: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+private final class CrossActorSignal: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+
+    func signal() {
+        semaphore.signal()
+    }
+
+    func wait(timeoutSeconds: TimeInterval, _ message: @autoclosure @escaping () -> String) async throws {
+        let didSignal = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(
+                    returning: self.semaphore.wait(timeout: .now() + timeoutSeconds) == .success
+                )
+            }
+        }
+        guard didSignal else { throw HomeSignalTimeoutError(message: message()) }
+    }
+}
+
+private final class CrossActorCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func incrementAndGet() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        value += 1
+        return value
+    }
+}
+
+private final class CrossActorFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set(_ newValue: Bool) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+
+    func get() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }
