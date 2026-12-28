@@ -29,7 +29,7 @@ struct HomeView: View {
                         .accessibilityIdentifier("home_highest_score")
                 }
 
-                if let restorableProgress = viewModel.restorableProgress {
+                if !viewModel.isLoadingProgress, let restorableProgress = viewModel.restorableProgress {
                     NavigationLink {
                         gameView(
                             requestedDifficulty: restorableProgress.requestedDifficulty,
@@ -56,9 +56,6 @@ struct HomeView: View {
                     .accessibilityIdentifier("home_progress_load_error")
                 }
 
-                Text("새 게임")
-                    .font(.headline)
-
                 if let bankSetupErrorMessage {
                     HStack(spacing: 8) {
                         Text(bankSetupErrorMessage)
@@ -72,20 +69,16 @@ struct HomeView: View {
                     .padding(.horizontal, 40)
                 }
 
-                ForEach(Difficulty.allCases, id: \.self) { difficulty in
-                    NavigationLink {
-                        gameView(requestedDifficulty: difficulty, restoredState: nil)
-                    } label: {
-                        Text(difficulty.displayName)
-                            .font(.title3.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.horizontal, 40)
-                    .disabled(!isUITesting && bankCoordinator == nil)
-                    .accessibilityIdentifier(difficulty == .easy ? "start_game" : "start_game_\(difficulty.rawValue)")
+                Button(action: viewModel.presentDifficultySheet) {
+                    Text("새 게임")
+                        .font(.title3.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                 }
+                .buttonStyle(.borderedProminent)
+                .padding(.horizontal, 40)
+                .disabled((!isUITesting && bankCoordinator == nil) || viewModel.isPreparingNewGame)
+                .accessibilityIdentifier("start_game")
 
                 Spacer()
             }
@@ -104,7 +97,62 @@ struct HomeView: View {
                     Task { await bankCoordinator.cancelRefillAndWait() }
                 }
             }
+            .sheet(isPresented: difficultySheetBinding, onDismiss: viewModel.dismissDifficultySheet) {
+                difficultySheet
+                    .presentationDetents([.height(330)])
+                    .presentationDragIndicator(.visible)
+            }
+            .navigationDestination(isPresented: preparedGameBinding) {
+                if let state = viewModel.preparedGameState {
+                    gameView(requestedDifficulty: state.requestedDifficulty, restoredState: state)
+                }
+            }
         }
+    }
+
+    private var difficultySheetBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.isDifficultySheetPresented },
+            set: { isPresented in
+                if !isPresented { viewModel.dismissDifficultySheet() }
+            }
+        )
+    }
+
+    private var preparedGameBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.preparedGameState != nil },
+            set: { isPresented in
+                if !isPresented { viewModel.clearPreparedGameDestination() }
+            }
+        )
+    }
+
+    private var difficultySheet: some View {
+        VStack(spacing: 18) {
+            Text("난이도 선택")
+                .font(.headline)
+
+            ForEach(Difficulty.allCases, id: \.self) { difficulty in
+                Button(difficulty.displayName) {
+                    startNewGame(difficulty: difficulty)
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity)
+                .disabled(viewModel.isPreparingNewGame)
+                .accessibilityIdentifier("start_game_\(difficulty.rawValue)")
+            }
+
+            if viewModel.isPreparingNewGame {
+                ProgressView("새 게임 준비 중")
+            } else if let message = viewModel.newGameErrorMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(24)
     }
 
     private var persistenceMembership: HomePersistenceMembership {
@@ -167,6 +215,16 @@ struct HomeView: View {
             errorLimitEnabled: isUITesting ? false : settings.errorLimitEnabled,
             userID: session.userId,
             puzzleFactory: puzzleFactory
+        )
+    }
+
+    private func startNewGame(difficulty: Difficulty) {
+        let factory: @Sendable (Difficulty) async throws -> PlayablePuzzle = puzzleFactory
+        viewModel.startNewGame(
+            difficulty: difficulty,
+            mistakeLimit: (isUITesting ? false : settings.errorLimitEnabled) ? 3 : nil,
+            errorMode: GameErrorMode.from(settings.errorMode),
+            puzzleFactory: factory
         )
     }
 

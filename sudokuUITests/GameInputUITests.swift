@@ -35,6 +35,10 @@ final class GameInputUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10), "홈 화면의 게임 시작 버튼을 찾지 못했다")
         start.tap()
 
+        let easy = app.buttons["start_game_0"]
+        XCTAssertTrue(easy.waitForExistence(timeout: 5), "난이도 선택 시트의 Easy 버튼을 찾지 못했다")
+        easy.tap()
+
         XCTAssertTrue(
             app.otherElements["grid"].waitForExistence(timeout: 10),
             "게임 화면의 그리드를 찾지 못했다"

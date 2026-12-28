@@ -16,6 +16,9 @@
 // SwiftData 제약으로 MainActor 격리이므로, 이 타입 자체는 nonisolated로 두고 repository
 // 호출마다 `await MainActor.run`으로 짧게만 hop한다 — 무거운 생성 루프는 그 바깥의
 // 호출자 실행 컨텍스트(coordinator가 `.utility` priority로 시작하는 Task)에서 돈다.
+
+import os
+
 nonisolated struct RefillPuzzleBankUseCase {
     /// 한 활성화(execute 1회 호출)당 실제로 저장에 성공하는 최대 건수.
     /// 부족분(10 - 활성 개수)을 넘지 않되, 그 값과 별개로 폭주를 막는 절대 상한을 둔다.
@@ -68,7 +71,9 @@ nonisolated struct RefillPuzzleBankUseCase {
 
             let generated: GeneratedPuzzle
             do {
-                generated = try generate(difficulty)
+                generated = try SudokuPerformanceSignposts.$puzzleGenerationSource.withValue(.backgroundRefill) {
+                    try generate(difficulty)
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -111,6 +116,10 @@ nonisolated struct RefillPuzzleBankUseCase {
             inserted += 1
             consecutiveRejections = 0
             activeCount = try await MainActor.run { try repository.activeCount(difficulty: difficulty) }
+            SudokuPerformanceSignposts.signposter.emitEvent(
+                "PuzzleBankRefillInserted",
+                "difficulty=\(difficulty.rawValue) activeCount=\(activeCount)"
+            )
         }
 
         return inserted

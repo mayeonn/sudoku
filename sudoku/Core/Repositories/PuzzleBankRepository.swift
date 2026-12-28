@@ -9,6 +9,7 @@
 // 파일은 아니다.
 
 import Foundation
+import os
 import SwiftData
 
 @MainActor
@@ -79,6 +80,9 @@ final class SwiftDataPuzzleBankRepository: PuzzleBankRepository {
         let state = try bankState(createIfMissing: true)!
         let newOrdinal = state.lastServedOrdinal + 1
         entry.useCount += 1
+        let claimedUseCount = entry.useCount
+        let difficultyRaw = entry.difficultyRaw
+        let didRetire = claimedUseCount == PuzzleBankEntry.lifetimeReuseLimit
         entry.lastServedOrdinal = newOrdinal
         state.lastServedOrdinal = newOrdinal
         state.recentSkeletonIDs.append(skeletonID)
@@ -87,11 +91,15 @@ final class SwiftDataPuzzleBankRepository: PuzzleBankRepository {
                 state.recentSkeletonIDs.count - PuzzleBankEntry.cooldownWindow
             )
         }
-        if entry.useCount == PuzzleBankEntry.lifetimeReuseLimit {
+        if didRetire {
             context.delete(entry)
         }
         do {
             try context.save()
+            SudokuPerformanceSignposts.signposter.emitEvent(
+                "PuzzleBankClaim",
+                "difficulty=\(difficultyRaw) useCount=\(claimedUseCount) retired=\(didRetire)"
+            )
             return true
         } catch {
             context.rollback()

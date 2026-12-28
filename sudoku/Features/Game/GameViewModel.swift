@@ -5,6 +5,7 @@
 
 import Foundation
 import Observation
+import os
 
 @MainActor
 @Observable
@@ -215,6 +216,13 @@ final class GameViewModel {
         let requested = requestedDifficulty
         let factory = puzzleFactory
         let errorMode = gameErrorMode
+        let signposter = SudokuPerformanceSignposts.signposter
+        let signpostID = signposter.makeSignpostID()
+        let gameStartInterval = signposter.beginInterval(
+            "GameStart",
+            id: signpostID,
+            "difficulty=\(requested.rawValue)"
+        )
         // generationTask는 wrapper가 아니라 factory를 직접 실행하는 detached worker 자체다
         // (6-3a 패턴 유지). `Task.detached`이므로 MainActor 문맥을 상속하지 않는다 — factory
         // 타입 자체가 MainActor 격리가 아니므로(위 선언부 주석 참조) 이 안에서 `await factory(...)`를
@@ -233,14 +241,14 @@ final class GameViewModel {
             } catch {
                 outcome = .failure(error)
             }
-            await MainActor.run {
-                guard let self else { return }
+            let instrumentationResult = await MainActor.run { () -> String in
+                guard let self else { return "discarded" }
                 // post-await 취소 가드(회귀 방지): 어떤 factory 구현이 취소를 무시하고
                 // 정상 반환하거나 던져도, 이 시점에 Task가 이미 취소됐으면 아무 상태도
                 // 게시하지 않는다. generationTask 슬롯 정리도 취소 경로에서는 하지 않는다 —
                 // cancelGenerationAndSave가 이미 슬롯을 nil로 만들었고, 여기서 다시 손대면
                 // 취소 직후 시작된 다음 generation의 슬롯을 지울 위험이 있다.
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return "cancelled" }
                 switch outcome {
                 case .success(let result):
                     self.state = GameState(
@@ -251,15 +259,26 @@ final class GameViewModel {
                     )
                     self.loadState = .ready
                     self.saveProgress()
+                    self.generationTask = nil
+                    return "ready"
                 case .failure(is CancellationError):
-                    break
+                    self.generationTask = nil
+                    return "cancelled"
                 case .failure(is PuzzleBankUnavailableError):
                     self.loadState = .failed("잠시 후 다시 시도해 주세요. 새 퍼즐을 준비하고 있습니다.")
+                    self.generationTask = nil
+                    return "unavailable"
                 case .failure:
                     self.loadState = .failed("퍼즐을 생성하지 못했습니다.")
+                    self.generationTask = nil
+                    return "failed"
                 }
-                self.generationTask = nil
             }
+            signposter.endInterval(
+                "GameStart",
+                gameStartInterval,
+                "result=\(instrumentationResult, privacy: .public)"
+            )
         }
     }
 

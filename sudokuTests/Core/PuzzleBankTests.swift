@@ -148,6 +148,26 @@ struct PuzzleBankTests {
         #expect(record.scoreFormulaVersion == .v1)
     }
 
+    @Test func replacingActiveProgressKeepsTerminalRowsAndRemovesEveryOlderActiveRow() throws {
+        let container = try makeContainer()
+        let repository = SwiftDataGameProgressRepository(context: container.mainContext)
+        let first = makeState(attemptID: "active-a")
+        let second = makeState(attemptID: "active-b")
+        var terminal = makeState(attemptID: "terminal")
+        terminal.isFailed = true
+
+        try repository.saveProgress(first)
+        try repository.saveProgress(second)
+        try repository.saveProgress(terminal)
+
+        let replacement = makeState(attemptID: "replacement")
+        try repository.replaceActiveProgress(with: replacement)
+
+        let rows = try container.mainContext.fetch(FetchDescriptor<PuzzleProgress>())
+        #expect(Set(rows.map(\.id)) == ["replacement", "terminal"])
+        #expect(try repository.loadProgresses().active?.attemptID == "replacement")
+    }
+
     @Test func refillStopsAfterBoundedConsecutiveRejections() async throws {
         let repository = RejectingRefillRepository()
         let generated = makeGeneratedPuzzle()

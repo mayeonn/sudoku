@@ -15,6 +15,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENGINE_DIR="${REPO_ROOT}/sudoku/Core/Engine"
+OBSERVABILITY_DIR="${REPO_ROOT}/sudoku/Core/Observability"
 OUTPUT_DIR="${REPO_ROOT}/sudoku/Resources"
 OUTPUT_PATH="${OUTPUT_DIR}/PuzzleBank.json"
 BUILD_PATH="$(mktemp -t sudoku-puzzle-bank)"
@@ -28,6 +29,7 @@ swiftc -O \
   "${ENGINE_DIR}/CandidateGrid.swift" \
   "${ENGINE_DIR}/Solver.swift" \
   "${ENGINE_DIR}/PuzzleGenerator.swift" \
+  "${OBSERVABILITY_DIR}/SudokuPerformanceSignposts.swift" \
   "${ENGINE_DIR}/SudokuTransformation.swift" \
   "${ENGINE_DIR}/BoardIdentity.swift" \
   "${ENGINE_DIR}/SudokuCanonicalizer.swift" \

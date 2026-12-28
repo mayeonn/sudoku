@@ -25,6 +25,8 @@
 // 경계에 RNG를 소비하지 않는 throwing cancellation probe가 있다. CancellationError는
 // exhaustedAttempts나 다른 실패로 변환하지 않고 그대로 전파한다.
 
+import os
+
 // MARK: - GeneratedPuzzle
 
 /// 생성된 퍼즐의 완전한 결과.
@@ -114,6 +116,16 @@ nonisolated enum PuzzleGenerator {
         difficulty: Difficulty,
         rng: inout G
     ) throws -> GeneratedPuzzle {
+        let signposter = SudokuPerformanceSignposts.signposter
+        let signpostID = signposter.makeSignpostID()
+        let source = SudokuPerformanceSignposts.puzzleGenerationSource.rawValue
+        let interval = signposter.beginInterval(
+            "PuzzleGeneration",
+            id: signpostID,
+            "difficulty=\(difficulty.rawValue) source=\(source, privacy: .public)"
+        )
+        defer { signposter.endInterval("PuzzleGeneration", interval) }
+
         try Task.checkCancellation()
         var lastProduced: Difficulty? = nil
         // 목표에 가장 가까운 논리 완결 후보. 정확 일치를 얻지 못했을 때의 대체값.
