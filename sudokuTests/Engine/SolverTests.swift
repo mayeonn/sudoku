@@ -355,6 +355,23 @@ struct SolverTests {
             ])
     }
 
+    /// 이미 적용한 X-Wing 제거를 넘기면 같은 step을 반복하지 않고 다음 기법을 찾는다.
+    @Test func nextLogicalStepWithAppliedEliminationsAdvancesPastXWing() throws {
+        let board = makeBoard(
+            "200039675000060492690702831406020000102980006930600120000090260520306010069210503"
+        )
+        var extras = Array(repeating: Set<Int>(), count: 81)
+        extras[50] = [4]
+        extras[59] = [4]
+
+        let step = try #require(try Solver.nextLogicalStep(board: board, extraEliminations: extras))
+        #expect(
+            !step.eliminations.contains { elimination in
+                (elimination.position.index == 50 || elimination.position.index == 59)
+                    && elimination.values.contains(4)
+            })
+    }
+
     // MARK: - Swordfish 테스트
 
     @Test func swordfishDetectedWithSixPatternCells() throws {

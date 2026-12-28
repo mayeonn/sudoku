@@ -49,6 +49,16 @@ struct PublicV1MigrationRegressionTests {
         Self.expectPublicV1Completed(state)
     }
 
+    @Test func malformedPublicV1SnapshotIsCorruptedNotUnsupported() throws {
+        var object = try #require(
+            JSONSerialization.jsonObject(with: try PublicV1Fixture.activeGameState.data())
+                as? [String: Any]
+        )
+        object["selectedIndices"] = [81]
+        let data = try JSONSerialization.data(withJSONObject: object)
+        #expect(GameStateSnapshot.restore(from: data) == .corrupted)
+    }
+
     @Test func settingsRestoreThroughUserDefaultsStorage() throws {
         let suiteName = "PublicV1MigrationRegressionTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -122,11 +132,40 @@ struct PublicV1MigrationRegressionTests {
         }
 
         let current = try UserDataContainer.open(layout: layout)
-        let progresses = try SwiftDataGameProgressStore(context: current.mainContext).loadProgresses()
+        let progressStore = SwiftDataGameProgressStore(context: current.mainContext)
+        let progresses = try progressStore.loadProgresses()
         let active = try #require(progresses.active)
         Self.expectPublicV1Active(active)
         let completed = try #require(progresses.terminal.only)
         Self.expectPublicV1Completed(completed)
+
+        // 읽기는 v7 행을 파괴하지 않고 복원하며, 다음 정상 저장부터 현재 v8 payload로 전진한다.
+        let preserved = try #require(
+            current.mainContext.fetch(
+                FetchDescriptor<PuzzleProgress>(
+                    predicate: #Predicate { $0.id == "public-v1-attempt" }
+                )
+            ).first
+        )
+        let preservedObject = try #require(
+            JSONSerialization.jsonObject(with: preserved.snapshotData) as? [String: Any]
+        )
+        #expect(preservedObject["version"] as? Int == GameStateSnapshot.publicV1Version)
+        #expect(preservedObject["appliedHintSteps"] == nil)
+
+        try progressStore.saveProgress(active)
+        let rewritten = try #require(
+            current.mainContext.fetch(
+                FetchDescriptor<PuzzleProgress>(
+                    predicate: #Predicate { $0.id == "public-v1-attempt" }
+                )
+            ).first
+        )
+        let rewrittenObject = try #require(
+            JSONSerialization.jsonObject(with: rewritten.snapshotData) as? [String: Any]
+        )
+        #expect(rewrittenObject["version"] as? Int == GameStateSnapshot.currentVersion)
+        #expect((rewrittenObject["appliedHintSteps"] as? [[String: Any]])?.isEmpty == true)
 
         let records = try SwiftDataGameRecordStore(context: current.mainContext).fetchAll()
         #expect(
@@ -204,6 +243,7 @@ struct PublicV1MigrationRegressionTests {
         #expect(state.cellScores[10] == 120)
         #expect(state.cellScores.compactMap { $0 } == [120])
         #expect(state.pencilMarks[2] == [1, 2])
+        #expect(state.appliedHintSteps.isEmpty)
         #expect(state.selectedIndices == [2])
         #expect(state.highlightedNumber == 3)
         #expect(state.fixedMode == .active(number: 3))
@@ -235,6 +275,7 @@ struct PublicV1MigrationRegressionTests {
         #expect(state.fixedMode == .inactive)
         #expect(state.inputMode == .normal)
         #expect(state.errorIndices.isEmpty)
+        #expect(state.appliedHintSteps.isEmpty)
         #expect(state.mistakeCount == 2)
         #expect(state.mistakeLimit == nil)
         #expect(state.elapsedSeconds == 305)

@@ -9,7 +9,9 @@
 // resolve(values:isGiven:solution:)는 throwing이다(6-3a) — Solver.nextLogicalStep의
 // CancellationError를 변환하지 않고 그대로 전파한다.
 //
-// 입력은 values + isGiven + solution뿐이다. **플레이어의 연필 메모는 입력이 아니다.**
+// 입력은 values + isGiven + solution + 적용한 논리 단계(appliedSteps)다.
+// **플레이어의 연필 메모는 입력이 아니다.** 후보 제거는 appliedSteps에서 파생하며
+// 근거와 결과를 분리 저장하지 않는다.
 // (REQUIREMENTS 05절 미결 항목 결론) 메모를 근거로 삼으면
 // - 메모를 하나도 적지 않은 플레이어는 힌트를 못 받고,
 // - 잘못 지운 메모 때문에 힌트가 오답을 유도할 수 있다.
@@ -31,10 +33,181 @@ nonisolated struct HintElimination: Sendable, Equatable {
     let index: Int
     /// 이 칸에서 **지워지는** 값(오름차순).
     let values: [Int]
-    /// 이 칸의 현재 **유효 후보 전체**(오름차순). 보드 값만으로 계산한 객관적 후보이며
-    /// 플레이어 메모와 무관하다. 5-2 보드 미리보기(메모 없어도 제거 대상을 보여줌)와
-    /// 적용 시 "빈 메모 칸을 유효 후보로 채운 뒤 제거"에 쓴다. `values ⊆ cellCandidates`.
+    /// 이 칸의 현재 **유효 후보 전체**(오름차순). 보드 값과 적용한 힌트 제거로 계산한
+    /// 객관적 후보이며 플레이어 메모와 무관하다. 5-2 보드 미리보기(메모 없어도 제거
+    /// 대상을 보여줌)와 적용 시 "빈 메모 칸을 유효 후보로 채운 뒤 제거"에 쓴다.
+    /// `values ⊆ cellCandidates`.
     let cellCandidates: [Int]
+}
+
+/// 플레이어가 Apply한 후보 제거 논리의 영속 도메인 기록.
+/// 결과 후보만 저장하지 않고 그 결과를 만든 기법과 근거를 함께 보존한다.
+nonisolated struct AppliedHintStep: Sendable, Equatable {
+    let technique: SolveTechnique
+    let evidence: [HintEvidence]
+    let constrainingHouses: [SolveHouse]
+    let eliminatingHouses: [SolveHouse]
+    let focusValues: [Int]
+    let eliminations: [HintElimination]
+
+    init(step: HintStep) {
+        technique = step.technique
+        evidence = step.evidence
+        constrainingHouses = step.constrainingHouses
+        eliminatingHouses = step.eliminatingHouses
+        focusValues = step.focusValues
+        eliminations = step.eliminations.map {
+            HintElimination(index: $0.index, values: $0.values, cellCandidates: [])
+        }
+    }
+
+    init(
+        technique: SolveTechnique,
+        evidence: [HintEvidence],
+        constrainingHouses: [SolveHouse],
+        eliminatingHouses: [SolveHouse],
+        focusValues: [Int],
+        eliminations: [HintElimination]
+    ) {
+        self.technique = technique
+        self.evidence = evidence
+        self.constrainingHouses = constrainingHouses
+        self.eliminatingHouses = eliminatingHouses
+        self.focusValues = focusValues
+        self.eliminations = eliminations
+    }
+
+    func removingEliminations(at index: Int) -> AppliedHintStep? {
+        let remaining = eliminations.filter { $0.index != index }
+        guard !remaining.isEmpty else { return nil }
+        return AppliedHintStep(
+            technique: technique,
+            evidence: evidence,
+            constrainingHouses: constrainingHouses,
+            eliminatingHouses: eliminatingHouses,
+            focusValues: focusValues,
+            eliminations: remaining
+        )
+    }
+
+    /// 저장 경계가 호출하는 기법별 구조 검증. 후보 제거 기록은 임의 DTO가 아니라 Solver가
+    /// 만들 수 있는 논리 단계의 모양만 허용한다.
+    var isStructurallyValid: Bool {
+        let patternIndices = evidence.compactMap { item -> Int? in
+            guard item.role == .pattern else { return nil }
+            return item.index
+        }
+        guard patternIndices.count == evidence.count,
+            evidence == HintEngine.canonicalEvidence(evidence),
+            !focusValues.isEmpty,
+            focusValues == Array(Set(focusValues)).sorted(),
+            focusValues.allSatisfy({ (1...9).contains($0) }),
+            !eliminations.isEmpty,
+            Set(eliminations.map(\.index)).count == eliminations.count,
+            eliminations.allSatisfy({ elimination in
+                (0..<81).contains(elimination.index)
+                    && !elimination.values.isEmpty
+                    && elimination.values == Array(Set(elimination.values)).sorted()
+                    && elimination.values.allSatisfy { (1...9).contains($0) }
+            })
+        else { return false }
+
+        let pattern = Set(patternIndices)
+        let targets = Set(eliminations.map(\.index))
+        let focus = Set(focusValues)
+        let removed = eliminations.flatMap(\.values)
+
+        switch technique {
+        case .nakedSingle, .hiddenSingle:
+            return false
+        case .nakedPair:
+            return pattern.count == 2 && focus.count == 2
+                && constrainingHouses.count == 1
+                && constrainingHouses == eliminatingHouses
+                && pattern.isSubset(of: Set(constrainingHouses[0].indices))
+                && targets.isSubset(of: Set(constrainingHouses[0].indices))
+                && pattern.isDisjoint(with: targets)
+                && removed.allSatisfy(focus.contains)
+        case .hiddenPair:
+            return pattern.count == 2 && focus.count == 2
+                && constrainingHouses.count == 1
+                && constrainingHouses == eliminatingHouses
+                && pattern.isSubset(of: Set(constrainingHouses[0].indices))
+                && targets.isSubset(of: pattern)
+                && removed.allSatisfy { !focus.contains($0) }
+        case .pointingPair:
+            return (2...3).contains(pattern.count) && focus.count == 1
+                && constrainingHouses.count == 1 && eliminatingHouses.count == 1
+                && constrainingHouses[0].isBox && eliminatingHouses[0].isLine
+                && pattern.isSubset(of: Set(constrainingHouses[0].indices))
+                && pattern.isSubset(of: Set(eliminatingHouses[0].indices))
+                && targets.isSubset(of: Set(eliminatingHouses[0].indices))
+                && targets.isDisjoint(with: Set(constrainingHouses[0].indices))
+                && removed.allSatisfy(focus.contains)
+        case .boxLineReduction:
+            return (2...3).contains(pattern.count) && focus.count == 1
+                && constrainingHouses.count == 1 && eliminatingHouses.count == 1
+                && constrainingHouses[0].isLine && eliminatingHouses[0].isBox
+                && pattern.isSubset(of: Set(constrainingHouses[0].indices))
+                && pattern.isSubset(of: Set(eliminatingHouses[0].indices))
+                && targets.isSubset(of: Set(eliminatingHouses[0].indices))
+                && targets.isDisjoint(with: Set(constrainingHouses[0].indices))
+                && removed.allSatisfy(focus.contains)
+        case .xWing:
+            return pattern.count == 4 && focus.count == 1
+                && constrainingHouses.count == 2 && eliminatingHouses.count == 2
+                && Set(constrainingHouses).count == 2 && Set(eliminatingHouses).count == 2
+                && SolveHouse.haveOppositeLineAxes(constrainingHouses, eliminatingHouses)
+                && pattern.allSatisfy { index in
+                    constrainingHouses.contains { house in house.indices.contains(index) }
+                        && eliminatingHouses.contains { house in house.indices.contains(index) }
+                }
+                && constrainingHouses.allSatisfy { house in
+                    (2...3).contains(pattern.intersection(house.indices).count)
+                }
+                && eliminatingHouses.allSatisfy { house in
+                    !pattern.isDisjoint(with: house.indices)
+                }
+                && targets.isSubset(of: Set(eliminatingHouses.flatMap(\.indices)))
+                && targets.isDisjoint(with: Set(constrainingHouses.flatMap(\.indices)))
+                && removed.allSatisfy(focus.contains)
+        case .swordfish:
+            return (6...9).contains(pattern.count) && focus.count == 1
+                && constrainingHouses.count == 3 && eliminatingHouses.count == 3
+                && Set(constrainingHouses).count == 3 && Set(eliminatingHouses).count == 3
+                && SolveHouse.haveOppositeLineAxes(constrainingHouses, eliminatingHouses)
+                && pattern.allSatisfy { index in
+                    constrainingHouses.contains { house in house.indices.contains(index) }
+                        && eliminatingHouses.contains { house in house.indices.contains(index) }
+                }
+                && constrainingHouses.allSatisfy { house in
+                    (2...3).contains(pattern.intersection(house.indices).count)
+                }
+                && eliminatingHouses.allSatisfy { house in
+                    !pattern.isDisjoint(with: house.indices)
+                }
+                && targets.isSubset(of: Set(eliminatingHouses.flatMap(\.indices)))
+                && targets.isDisjoint(with: Set(constrainingHouses.flatMap(\.indices)))
+                && removed.allSatisfy(focus.contains)
+        }
+    }
+}
+
+private nonisolated extension SolveHouse {
+    var isBox: Bool {
+        if case .box = self { return true }
+        return false
+    }
+
+    var isLine: Bool { !isBox }
+
+    static func haveOppositeLineAxes(_ lhs: [SolveHouse], _ rhs: [SolveHouse]) -> Bool {
+        let lhsRows = lhs.allSatisfy { if case .row = $0 { return true }; return false }
+        let lhsColumns = lhs.allSatisfy { if case .column = $0 { return true }; return false }
+        let rhsRows = rhs.allSatisfy { if case .row = $0 { return true }; return false }
+        let rhsColumns = rhs.allSatisfy { if case .column = $0 { return true }; return false }
+        return (lhsRows && rhsColumns) || (lhsColumns && rhsRows)
+    }
 }
 
 // MARK: - HintEvidence
@@ -101,12 +274,38 @@ nonisolated struct HintStep: Sendable, Equatable {
     let focusValues: [Int]
     let placements: [HintPlacement]
     let eliminations: [HintElimination]
+    /// 현재 패턴이 관찰하는 후보 사실과 교차하는, 앞서 Apply한 논리 단계.
+    let prerequisites: [AppliedHintStep]
+
+    init(
+        technique: SolveTechnique,
+        evidence: [HintEvidence],
+        constrainingHouses: [SolveHouse] = [],
+        eliminatingHouses: [SolveHouse] = [],
+        focusValues: [Int],
+        placements: [HintPlacement],
+        eliminations: [HintElimination],
+        prerequisites: [AppliedHintStep] = []
+    ) {
+        self.technique = technique
+        self.evidence = evidence
+        self.constrainingHouses = constrainingHouses
+        self.eliminatingHouses = eliminatingHouses
+        self.focusValues = focusValues
+        self.placements = placements
+        self.eliminations = eliminations
+        self.prerequisites = prerequisites
+    }
 
     /// 값을 채우는 기법인지.
     var isPlacement: Bool { !placements.isEmpty }
 
     /// 근거 칸의 flat index만. 역할이 필요 없는 호출자(강조 계산)를 위한 파생값이다.
-    var evidenceIndices: [Int] { evidence.map(\.index) }
+    var evidenceIndices: [Int] {
+        evidence.map(\.index) + prerequisites.flatMap {
+            $0.evidence.map(\.index) + $0.eliminations.map(\.index)
+        }
+    }
 }
 
 // MARK: - HintReveal
@@ -177,13 +376,14 @@ nonisolated enum HintResolution: Sendable, Equatable {
     /// 유도하면 hiddenPair가 근거 페이지를 잃는다 — 그 기법에는 할 말이 분명히 있다
     /// ("이 줄에서 3과 5가 들어갈 수 있는 칸은 이 두 칸뿐입니다").
     ///
-    /// `constrainingHouses` 항이 필요한 이유: 힌트 경로(`Solver.nextLogicalStep`)는 매번 새
-    /// `CandidateGrid(board:)`를 만들므로 "후보 부재 ⟺ peer에 그 값이 있다"가 성립해 blocker가
-    /// 항상 배정된다. 그러나 `analyzeDifficulty`는 논리 elimination을 누적해 그 동치가 깨지고
-    /// hiddenSingle의 `evidence`가 빌 수 있다. 그때도 house 이름만으로 문안이 성립한다.
+    /// `constrainingHouses` 항이 필요한 이유: 보드 값만으로 만든 후보 그리드에서는
+    /// "후보 부재 ⟺ peer에 그 값이 있다"가 성립해 blocker가 항상 배정된다. 적용한 후보
+    /// 제거를 누적하면(`analyzeDifficulty`와 같은 이유) 그 동치가 깨지고 hiddenSingle의
+    /// `evidence`가 빌 수 있다. 그때도 house 이름만으로 문안이 성립한다.
     var hasEvidence: Bool {
         guard case .logical(let step) = self else { return false }
         return !step.evidence.isEmpty || !step.constrainingHouses.isEmpty
+            || !step.prerequisites.isEmpty
     }
 }
 
@@ -208,9 +408,10 @@ nonisolated struct HintHighlight: Sendable, Equatable {
 // MARK: - HintCandidatePreview
 
 /// 후보 제거 힌트가 한 칸에서 보여줄 미리보기(5-2).
-/// `candidates`는 그 칸의 **유효 후보 전체**(보드 값만으로 계산, 메모 무관), `removed`는 그중
-/// 이 힌트가 지우는 값이다. `removed ⊆ candidates`. 보드는 candidates를 옅게 그리고 removed를
-/// 지워질 것으로 강조한다. **영속 메모가 아니다** — 세션 표시 상태이며 저장되지 않는다.
+/// `candidates`는 그 칸의 **유효 후보 전체**(보드 값 + 적용한 힌트 제거, 메모 무관),
+/// `removed`는 그중 이 힌트가 지우는 값이다. `removed ⊆ candidates`. 보드는 candidates를
+/// 옅게 그리고 removed를 지워질 것으로 강조한다. **영속 메모가 아니다** — 세션 표시
+/// 상태이며 저장되지 않는다.
 nonisolated struct HintCandidatePreview: Sendable, Equatable {
     var candidates: Set<Int> = []
     var removed: Set<Int> = []
@@ -227,6 +428,8 @@ nonisolated enum HintEngine {
     ///   - values: 현재 보드에 보이는 값 81개(빈 칸은 nil).
     ///   - isGiven: 퍼즐이 준 칸 여부 81개.
     ///   - solution: 정답 보드 81개.
+    ///   - appliedSteps: 이미 Apply한 후보 제거 논리. 플레이어 연필 메모가 아니다.
+    ///     비어 있으면 보드 값만으로 후보를 계산한다.
     ///
     /// 결정 순서:
     /// 1. 보드에 정답과 다른 값이 있으면 → reveal.
@@ -248,14 +451,18 @@ nonisolated enum HintEngine {
     nonisolated static func resolve(
         values: [Int?],
         isGiven: [Bool],
-        solution: [Int]
+        solution: [Int],
+        appliedSteps: [AppliedHintStep] = []
     ) throws -> HintResolution {
         try Task.checkCancellation()
         guard values.count == 81, isGiven.count == 81, solution.count == 81 else {
             return .unavailable
         }
 
+        let extraEliminations = eliminationGrid(from: appliedSteps)
         let board = Board(cells: (0..<81).map { Cell(value: values[$0], isGiven: isGiven[$0]) })
+        var candidates = CandidateGrid(board: board)
+        candidates.applyExtraEliminations(extraEliminations)
 
         // 1) 틀린 값이 남아 있으면 논리 추론을 신뢰할 수 없다.
         let hasWrongValue = (0..<81).contains { index in
@@ -263,12 +470,18 @@ nonisolated enum HintEngine {
             return value != solution[index]
         }
         if hasWrongValue {
-            return revealResolution(values: values, solution: solution, board: board)
+            return revealResolution(values: values, solution: solution, candidates: candidates)
         }
 
         // 2) 논리 단계 탐색. 이 시점의 보드는 정답의 부분집합이므로 솔버의 결론도 정답과 일치한다.
-        if let step = try Solver.nextLogicalStep(board: board) {
-            let hintStep = Self.hintStep(from: step, board: board)
+        // 이미 적용한 후보 제거를 넘기면 같은 Naked Pair 등이 반복되지 않고 다음 기법을 찾는다.
+        if let step = try Solver.nextLogicalStep(board: board, extraEliminations: extraEliminations) {
+            let hintStep = Self.hintStep(
+                from: step,
+                board: board,
+                candidates: candidates,
+                appliedSteps: appliedSteps
+            )
             // 불변식 가드: 솔버 결론이 정답과 어긋나면 논리로 제시하지 않고 reveal로 강등한다.
             // 위 부분집합 논증이 깨지는 경우(솔버 결함 등)에 플레이어를 오답으로 유도하지 않기 위한 안전망이다.
             //
@@ -284,11 +497,11 @@ nonisolated enum HintEngine {
             if placementsMatchSolution, eliminationsKeepSolution {
                 return .logical(hintStep)
             }
-            return revealResolution(values: values, solution: solution, board: board)
+            return revealResolution(values: values, solution: solution, candidates: candidates)
         }
 
         // 3) 논리 단계 없음 → fallback
-        return revealResolution(values: values, solution: solution, board: board)
+        return revealResolution(values: values, solution: solution, candidates: candidates)
     }
 
     // MARK: - Fallback
@@ -314,9 +527,8 @@ nonisolated enum HintEngine {
     private nonisolated static func revealResolution(
         values: [Int?],
         solution: [Int],
-        board: Board
+        candidates: CandidateGrid
     ) -> HintResolution {
-        let candidates = CandidateGrid(board: board)
         var bestIndex: Int?
         var bestCount = Int.max
         for index in 0..<81 where values[index] == nil {
@@ -339,15 +551,16 @@ nonisolated enum HintEngine {
     ///
     /// 근거를 두 계층으로 나눈 기준: **솔버는 자기 탐색이 만든 사실만 싣고(성립 house,
     /// 패턴 칸), 보드만 있으면 결정적으로 재구성되는 사실은 여기서 만든다.**
-    /// 이 분업이 성립하는 조건은 `Solver.nextLogicalStep`이 매번 새 `SolvingState`를 만들어
-    /// 첫 step만 뽑는다는 것이다. 그 경로의 `CandidateGrid(board:)`는 peer에 놓인 값만으로
-    /// 비트를 끄므로 **빈 칸에서 꺼져 있는 모든 비트는 예외 없이 그 값을 가진 peer를 갖는다.**
-    /// (`analyzeDifficulty`는 논리 elimination을 누적해 이 동치가 깨지지만, 힌트는 그 경로를
-    /// 쓰지 않는다. 깨지는 경우에도 `hasEvidence`의 house 항이 근거 페이지를 지킨다.)
-    private nonisolated static func hintStep(from step: SolveStep, board: Board) -> HintStep {
-        // 유효 후보는 보드 값만으로 결정되는 객관적 사실이다(메모 무관). 제거 대상 칸의
-        // 미리보기·적용에 쓰려고 여기서 한 번 계산한다.
-        let candidates = CandidateGrid(board: board)
+    /// 보드 값만으로 만든 `CandidateGrid`에서는 꺼진 비트마다 그 값을 가진 peer가 있다.
+    /// 이미 적용한 후보 제거를 누적하면 그 동치가 깨질 수 있다. 그때도 `hasEvidence`의
+    /// house 항이 근거 페이지를 지킨다. `cellCandidates`는 누적 그리드를 써서, 이미 지운
+    /// 후보를 미리보기·적용이 다시 깔지 않게 한다.
+    private nonisolated static func hintStep(
+        from step: SolveStep,
+        board: Board,
+        candidates: CandidateGrid,
+        appliedSteps: [AppliedHintStep]
+    ) -> HintStep {
         return HintStep(
             technique: step.technique,
             evidence: canonicalEvidence(evidence(for: step, board: board)),
@@ -361,8 +574,78 @@ nonisolated enum HintEngine {
                     values: $0.values,
                     cellCandidates: CandidateGrid.candidates(from: candidates[$0.position.index])
                 )
-            }
+            },
+            prerequisites: prerequisites(
+                for: step,
+                board: board,
+                appliedSteps: appliedSteps
+            )
         )
+    }
+
+    /// 현재 기법의 탐지기가 읽는 후보 사실 중, 앞서 적용한 단계가 **현재 보드에서도 실제로
+    /// 제거한 후보**만 선행 근거로 돌려준다. 단순 `(칸, 값)` 교차는 이후 배치 숫자가 같은
+    /// 후보를 기계적으로 지운 경우에도 거짓 인과를 만들므로 사용하지 않는다.
+    nonisolated static func prerequisites(
+        for step: SolveStep,
+        board: Board,
+        appliedSteps: [AppliedHintStep]
+    ) -> [AppliedHintStep] {
+        let observedIndices: Set<Int>
+        let observedValues: Set<Int>?
+        switch step.technique {
+        case .nakedSingle:
+            observedIndices = Set(step.placements.map(\.position.index))
+            observedValues = nil
+        case .hiddenSingle, .hiddenPair, .pointingPair, .boxLineReduction, .xWing, .swordfish:
+            observedIndices = Set(step.constrainingHouses.flatMap(\.indices))
+            observedValues = Set(step.focusValues)
+        case .nakedPair:
+            observedIndices = Set(step.patternCells.map(\.index))
+            observedValues = nil
+        }
+
+        var priorGrid = CandidateGrid(board: board)
+        var result: [AppliedHintStep] = []
+        for applied in appliedSteps {
+            var relevantEliminations: [HintElimination] = []
+            for elimination in applied.eliminations where observedIndices.contains(elimination.index) {
+                let values = elimination.values.filter { value in
+                    let wasCandidate = priorGrid[elimination.index] & CandidateGrid.bit(for: value) != 0
+                    let isObserved = observedValues?.contains(value) ?? true
+                    return wasCandidate && isObserved
+                }
+                if !values.isEmpty {
+                    relevantEliminations.append(
+                        HintElimination(index: elimination.index, values: values, cellCandidates: [])
+                    )
+                }
+            }
+            if !relevantEliminations.isEmpty {
+                result.append(
+                    AppliedHintStep(
+                        technique: applied.technique,
+                        evidence: applied.evidence,
+                        constrainingHouses: applied.constrainingHouses,
+                        eliminatingHouses: applied.eliminatingHouses,
+                        focusValues: applied.focusValues,
+                        eliminations: relevantEliminations
+                    )
+                )
+            }
+            priorGrid.applyExtraEliminations(eliminationGrid(from: [applied]))
+        }
+        return result
+    }
+
+    nonisolated static func eliminationGrid(from appliedSteps: [AppliedHintStep]) -> [Set<Int>] {
+        var result = Array(repeating: Set<Int>(), count: 81)
+        for step in appliedSteps {
+            for elimination in step.eliminations where (0..<81).contains(elimination.index) {
+                result[elimination.index].formUnion(elimination.values)
+            }
+        }
+        return result
     }
 
     /// 결정적 순서 + 완전 중복 제거. `SolveStep.init`의 `patternCells.sorted()` 선례를 잇는다.

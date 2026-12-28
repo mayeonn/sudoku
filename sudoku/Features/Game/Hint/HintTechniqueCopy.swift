@@ -40,6 +40,23 @@ enum HintTechniqueCopy {
     /// 그 경로는 `HintResolution.hasEvidence == false`이므로 근거 페이지 자체가 나타나지 않는다.
     static func evidence(for resolution: HintResolution) -> String {
         guard case .logical(let step) = resolution else { return "" }
+        let current = techniqueEvidence(step)
+        guard !step.prerequisites.isEmpty else { return current }
+        let prerequisites = step.prerequisites.map { prerequisite in
+            let title = title(for: prerequisite.technique)
+            let conclusion = eliminationConclusion(
+                prerequisite.eliminations,
+                focusValues: prerequisite.focusValues
+            )
+            return String(localized: "hint.prerequisite.item \(title) \(conclusion)")
+        }
+        return String(
+            localized:
+                "hint.prerequisite.context \(localizedList(prerequisites)) \(current)"
+        )
+    }
+
+    private static func techniqueEvidence(_ step: HintStep) -> String {
         switch step.technique {
         case .nakedSingle:
             return nakedSingleEvidence(step)
@@ -381,7 +398,7 @@ enum HintTechniqueCopy {
     // MARK: - 적용 버튼 안내
 
     /// "적용"이 실제로 무슨 일을 하는지 알려주는 한 줄.
-    /// 후보 제거 기법에서는 값을 채우지 않고 **플레이어가 적어둔 메모만** 지우기 때문에
+    /// 후보 제거 기법에서는 값을 채우지 않고 후보 메모와 엔진의 논리 상태를 갱신하므로
     /// 버튼 의미가 기법에 따라 달라진다는 점을 명시한다.
     static func applyDescription(for resolution: HintResolution) -> String {
         switch resolution {
@@ -392,7 +409,7 @@ enum HintTechniqueCopy {
         }
     }
 
-    /// 적용할 것이 없을 때(지울 메모가 없는 후보 제거 기법) 표시하는 안내.
+    /// 적용할 수 없는 결과에 표시하는 안내. 현재는 unavailable 경로만 해당한다.
     static func applyUnavailableNote() -> String {
         String(localized: "hint.apply.unavailable")
     }

@@ -25,7 +25,7 @@ struct HintBottomSheetView: View {
     let page: HintPage
 
     /// 적용 가능 여부(표시용). false면 "적용" 버튼을 비활성화하고 안내를 띄운다.
-    /// 후보 제거 기법인데 플레이어가 지울 메모를 적어두지 않은 경우가 여기 해당한다.
+    /// 현재는 공개하거나 적용할 논리 단계가 없는 unavailable 결과가 여기 해당한다.
     var canApply: Bool = true
 
     /// "이전"을 그릴지(표시용). 전이 규칙은 `HintPage`가 소유하고 상위가 값으로 넘긴다.

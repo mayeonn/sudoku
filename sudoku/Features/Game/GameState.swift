@@ -25,6 +25,20 @@ struct GameState: Equatable {
     var values: [Int?]
     var isGiven: [Bool]
     var pencilMarks: [Set<Int>]
+    /// Apply한 후보 제거 단계의 논리 원장. **플레이어 연필 메모와 별개다.**
+    ///
+    /// 힌트 솔버는 보드 값에서 파생한 후보에서 이 기록의 제거를 추가로 뺀다. 메모가 비어 있거나
+    /// 이미 그 숫자를 안 적은 칸에서도 Apply가 다음 힌트를 진행시키게 하려는 누적 상태다.
+    /// 메모를 솔버 입력으로 쓰지 않는 계약(REQUIREMENTS 05절)은 그대로다 — 잘못된 메모가
+    /// 힌트를 오답으로 유도하지 않는다. 기법·근거·house·제거를 함께 보존해 다음 힌트가
+    /// 누적 후보에 의존하면 그 선행 논리까지 설명할 수 있다.
+    var appliedHintSteps: [AppliedHintStep]
+
+    /// 솔버가 소비하는 후보 제거는 적용한 논리 기록에서 파생한다. 결과 배열과 provenance를
+    /// 따로 저장해 서로 어긋날 수 있는 이중 진실을 만들지 않는다.
+    var appliedHintEliminations: [Set<Int>] {
+        HintEngine.eliminationGrid(from: appliedHintSteps)
+    }
     var selectedIndices: Set<Int>
     var highlightedNumber: Int?
     var fixedMode: FixedNumberMode
@@ -70,6 +84,7 @@ struct GameState: Equatable {
         values: [Int?]? = nil,
         isGiven: [Bool]? = nil,
         pencilMarks: [Set<Int>] = Array(repeating: [], count: 81),
+        appliedHintSteps: [AppliedHintStep] = [],
         selectedIndices: Set<Int> = [],
         highlightedNumber: Int? = nil,
         fixedMode: FixedNumberMode = .inactive,
@@ -101,6 +116,7 @@ struct GameState: Equatable {
         self.values = values ?? puzzleBoard
         self.isGiven = isGiven ?? puzzleBoard.map { $0 != nil }
         self.pencilMarks = pencilMarks
+        self.appliedHintSteps = appliedHintSteps
         self.selectedIndices = selectedIndices
         self.highlightedNumber = highlightedNumber
         self.fixedMode = fixedMode

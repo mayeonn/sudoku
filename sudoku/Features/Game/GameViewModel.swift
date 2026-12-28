@@ -368,16 +368,27 @@ final class GameViewModel {
         let values = state.values
         let isGiven = state.isGiven
         let solution = state.solutionBoard
+        let appliedSteps = state.appliedHintSteps
         hintTask = Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<HintResolution, Error>
             do {
-                outcome = .success(try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution))
+                outcome = .success(
+                    try HintEngine.resolve(
+                        values: values,
+                        isGiven: isGiven,
+                        solution: solution,
+                        appliedSteps: appliedSteps
+                    ))
             } catch {
                 outcome = .failure(error)
             }
             switch outcome {
             case .success(let resolution):
-                await self?.finishHintResolution(resolution, requestedValues: values)
+                await self?.finishHintResolution(
+                    resolution,
+                    requestedValues: values,
+                    requestedAppliedSteps: appliedSteps
+                )
             case .failure:
                 break
             }
@@ -434,8 +445,10 @@ final class GameViewModel {
     /// "적용". 기법 종류에 따라 하는 일이 다르다.
     /// - 값을 채우는 기법(Naked/Hidden Single)과 정답 공개: 해당 칸에 확정 숫자를 입력한다.
     /// - 후보 제거 기법: 메모가 비어 있는 대상 칸은 현재 유효 후보를 먼저 채우고, 모든 대상
-    ///   칸에서 지정 후보를 제거한다. 메모 채움과 제거는 하나의 BoardEdit로 되돌린다.
-    /// 두 적용 경로 모두 실제로 보드가 바뀌었을 때만 시트를 닫는다.
+    ///   칸에서 지정 후보를 제거한다. 동시에 논리 단계 원장(`appliedHintSteps`)에 기법과
+    ///   근거까지 기록해 다음 힌트가 반복되지 않고 선행 논리를 설명하게 한다. 메모 채움·
+    ///   제거·논리 기록은 하나의 BoardEdit로 되돌린다.
+    /// 두 적용 경로 모두 실제로 상태가 바뀌었을 때만 시트를 닫는다.
     func handleHintApply() {
         guard let session = hintSession, canApplyHint else { return }
         let applied: Bool
@@ -444,7 +457,7 @@ final class GameViewModel {
             if step.isPlacement {
                 applied = applyHintPlacements(step.placements)
             } else {
-                applied = applyHintEliminations(step.eliminations)
+                applied = applyHintEliminations(step)
             }
         case .reveal(let reveal):
             applied = applyHintPlacements([HintPlacement(index: reveal.index, value: reveal.value)])
@@ -463,7 +476,11 @@ final class GameViewModel {
     /// - 판이 끝남(완료·실패) 또는 아직 준비 안 됨.
     /// - 요청 시점 보드와 현재 보드가 다름: 해석 중 플레이어 입력·undo가 있었다.
     /// - `unavailable`: 공개할 빈 칸조차 없어 보여줄 것이 없다.
-    private func finishHintResolution(_ resolution: HintResolution, requestedValues: [Int?]) {
+    private func finishHintResolution(
+        _ resolution: HintResolution,
+        requestedValues: [Int?],
+        requestedAppliedSteps: [AppliedHintStep]
+    ) {
         // 취소된 요청은 isResolvingHint를 건드리지 않는다. 취소 지점(handleDisappear)이
         // 이미 false로 내렸고, 그 뒤 새로 시작된 요청의 플래그를 여기서 지우면 안 된다.
         guard !Task.isCancelled else { return }
@@ -471,7 +488,9 @@ final class GameViewModel {
         guard isPlayable, hintSession == nil else { return }
         var state = state
         // 해석 중 보드가 바뀌면(플레이어 입력·undo) 결과를 폐기하고 힌트를 소모하지 않는다.
-        guard state.values == requestedValues else { return }
+        guard state.values == requestedValues,
+            state.appliedHintSteps == requestedAppliedSteps
+        else { return }
         // 공개할 빈 칸조차 없으면 보여줄 것이 없으므로 소모하지 않는다.
         // 아이콘·중립 토스트·햅틱을 구동하도록 틱과 의미 피드백을 발행한다.
         guard resolution != .unavailable else {
@@ -514,16 +533,18 @@ final class GameViewModel {
         return didChange
     }
 
-    /// 후보 제거 적용(5-2 개정).
+    /// 후보 제거 적용(5-2 개정 + 엔진 누적).
     /// - 메모가 **있는** 칸: 기존대로 지정 후보만 지운다.
     /// - 메모가 **비어 있는** 칸: 그 칸의 유효 후보 전체를 먼저 메모로 채운 뒤 지정 후보를 지운다.
     ///   유효 후보는 보드 값만으로 결정되는 객관적 사실이므로 플레이어 추론을 대신하는 것이 아니다.
-    /// 채움 + 제거를 **한 BoardEdit**로 묶어 undo 한 번에 되돌아가게 한다.
-    /// - Returns: 메모가 한 칸이라도 실제로 바뀌었는지.
-    private func applyHintEliminations(_ eliminations: [HintElimination]) -> Bool {
+    /// - 메모에 지울 숫자가 **없어도** 엔진 누적 상태에는 기록한다. 솔버는 메모를 보지 않으므로
+    ///   여기 쓰지 않으면 Apply가 무동작이고 다음 힌트가 같은 기법을 다시 소모한다.
+    /// 채움 + 제거 + 엔진 기록을 **한 BoardEdit**로 묶어 undo 한 번에 되돌아가게 한다.
+    /// - Returns: 메모 또는 엔진 누적이 한 칸이라도 실제로 바뀌었는지.
+    private func applyHintEliminations(_ step: HintStep) -> Bool {
         var updated = state
         var didChange = false
-        for elimination in eliminations {
+        for elimination in step.eliminations {
             let index = elimination.index
             // 메모가 비어 있으면 유효 후보 전체를 먼저 깐다(제거 대상도 이 안에 포함돼 있다).
             if updated.pencilMarks[index].isEmpty, !elimination.cellCandidates.isEmpty {
@@ -535,7 +556,12 @@ final class GameViewModel {
                 didChange = true
             }
         }
-        // 유효 후보 집합이 비어 있고 메모도 없던 극단적 경우에만 변화가 없을 수 있다.
+        let appliedStep = AppliedHintStep(step: step)
+        if !appliedStep.eliminations.isEmpty {
+            updated.appliedHintSteps.append(appliedStep)
+            didChange = true
+        }
+        // 이미 같은 제거가 엔진에 있고 메모에도 지울 게 없는 극단적 경우에만 변화가 없다.
         guard didChange else { return false }
         pushUndoEdit()
         state = updated
@@ -698,6 +724,9 @@ final class GameViewModel {
                 let oldValue = state.values[index]
                 state.values[index] = number
                 state.pencilMarks[index] = []
+                state.appliedHintSteps = state.appliedHintSteps.compactMap {
+                    $0.removingEliminations(at: index)
+                }
                 removePencilMark(number, fromPeersOf: index, in: &state)
                 if state.solutionBoard[index] == number {
                     // 정답으로 **처음** 확정된 칸. 이 순간의 경과초로 칸점수를 봉인한다.

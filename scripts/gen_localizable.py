@@ -448,6 +448,18 @@ SIMPLE["hint.fish.evidence %lld %@ %@ %@"] = {
     "ja": "%2$@では、%1$lldの候補が%3$@に限られ、すべて%4$@にあります。%2$@のそれぞれで%1$lldは%4$@のいずれかに入るため、%4$@のほかのマスでは候補の%1$lldを消せます。",
 }
 
+# --- Hint: prerequisites preserved from earlier applied eliminations ---
+SIMPLE["hint.prerequisite.item %@ %@"] = {
+    "en": "%1$@: %2$@",
+    "ko": "%1$@: %2$@",
+    "ja": "%1$@: %2$@",
+}
+SIMPLE["hint.prerequisite.context %@ %@"] = {
+    "en": "This step uses an earlier applied deduction (%1$@). %2$@",
+    "ko": "이 단계는 앞서 적용한 논리(%1$@)를 전제로 합니다. %2$@",
+    "ja": "この手順は、先に適用した論理（%1$@）を前提にしています。%2$@",
+}
+
 # --- Hint: reveal / placement conclusions ---
 SIMPLE["hint.reveal.title"] = {"en": "Reveal One Cell", "ko": "정답 한 칸 공개", "ja": "1マスの答えを表示"}
 SIMPLE["hint.reveal.principle"] = {
