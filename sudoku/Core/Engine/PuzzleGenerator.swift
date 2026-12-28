@@ -15,11 +15,15 @@
 //
 // 생성 순서:
 // 1. 완성 보드 (backtracking + shuffle)
-// 2. 6종 private 변환 (숫자 치환, 밴드 내 행 교환, 스택 내 열 교환, 밴드 교환, 스택 교환, 전치)
+// 2. SudokuTransformation.legacy 계획 적용(6종 변환, 기존 RNG 소비 순서 보존)
 // 3. Clue 제거 (매번 countSolutions upTo:2, one만 유지, zero/multiple/exhausted rollback)
 // 4. 최종 난이도 분석
 // 5. outcome==.solvedLogically + 목표 등급이면 즉시 반환. 논리 완결 목표 후보가 없으면
 //    제거 과정에서 확보한 "추측 필요 목표 등급" 후보를 fallback으로 반환한다(추측을 막지 않되 우선순위 최하).
+//
+// 취소(6-3a): attempt 루프 · 완성 보드 재귀 · clue 제거 루프 · repairToLogical 반복
+// 경계에 RNG를 소비하지 않는 throwing cancellation probe가 있다. CancellationError는
+// exhaustedAttempts나 다른 실패로 변환하지 않고 그대로 전파한다.
 
 // MARK: - GeneratedPuzzle
 
@@ -87,6 +91,8 @@ nonisolated enum PuzzleGenerator {
     /// 측정 근거는 `엔진 개선: Hard 난이도 생성.md` 및 하네스 측정(최적화 빌드)을 따른다.
     /// Swordfish 기법 추가로 기존에 추측으로 분류되던 다수의 Hard 후보가 논리 완결이 된다.
     ///
+    /// 취소(6-3a): 진입 즉시 확인하고, attempt 루프의 매 반복 시작에서도 확인한다.
+    ///
     /// - Parameters:
     ///   - difficulty: 목표 난이도
     ///   - rng: 난수 생성기 (inout으로 상태 진행)
@@ -95,6 +101,7 @@ nonisolated enum PuzzleGenerator {
         difficulty: Difficulty,
         rng: inout G
     ) throws -> GeneratedPuzzle {
+        try Task.checkCancellation()
         var lastProduced: Difficulty? = nil
         // 목표에 가장 가까운 논리 완결 후보. 정확 일치를 얻지 못했을 때의 대체값.
         var closest: GeneratedPuzzle? = nil
@@ -102,18 +109,21 @@ nonisolated enum PuzzleGenerator {
         var guessingFallback: GeneratedPuzzle? = nil
 
         for _ in 0..<maxAttempts {
-            // 1. 완성 보드 생성
-            guard let solution = generateFilledBoard(rng: &rng) else { continue }
+            try Task.checkCancellation()
 
-            // 2. 6종 변환 적용
-            let transformed = applyTransformations(board: solution, rng: &rng)
+            // 1. 완성 보드 생성
+            guard let solution = try generateFilledBoard(rng: &rng) else { continue }
+
+            // 2. 6종 변환 적용 (기존 RNG 소비 순서를 보존하는 legacy 계획)
+            let plan = SudokuTransformation.legacy(rng: &rng)
+            let transformed = plan.apply(to: solution)
 
             // 3. Clue 제거 (유일해 유지). 추측 필요 목표 후보를 별도 슬롯으로 함께 받는다.
-            let removal = removeClues(from: transformed, difficulty: difficulty, rng: &rng)
+            let removal = try removeClues(from: transformed, difficulty: difficulty, rng: &rng)
 
             // 3-1. 추측 필요 목표 등급 후보를 최초 1회 보관(논리 후보 부재 시의 fallback).
             if guessingFallback == nil, let guessingBoard = removal.guessingCandidate {
-                let guessingAnalysis = Solver.analyzeDifficulty(board: guessingBoard, nodeLimit: nodeLimit)
+                let guessingAnalysis = try Solver.analyzeDifficulty(board: guessingBoard, nodeLimit: nodeLimit)
                 if guessingAnalysis.difficulty == difficulty {
                     guessingFallback = GeneratedPuzzle(
                         puzzle: guessingBoard,
@@ -125,7 +135,7 @@ nonisolated enum PuzzleGenerator {
             }
 
             // 4. 최종 정지 보드 난이도 분석
-            let analysis = Solver.analyzeDifficulty(board: removal.puzzle, nodeLimit: nodeLimit)
+            let analysis = try Solver.analyzeDifficulty(board: removal.puzzle, nodeLimit: nodeLimit)
 
             // 5. outcome==.solvedLogically(추측 불필요)만 정규 후보로 취급
             guard analysis.outcome == .solvedLogically else { continue }
@@ -190,19 +200,22 @@ nonisolated enum PuzzleGenerator {
     /// - 되살림은 clue 추가이므로 유일해를 절대 깨지 않는다.
     /// - 탐색 순서는 removedCells 역순(가장 최근 제거부터). 결정적이며 RNG 비의존.
     /// - 비용 상한: 대략 2 * removedCells.count 회의 analyzeDifficulty. 실측으로 시간 검증.
+    ///
+    /// 취소(6-3a): 두 반복 경계마다 확인한다. RNG를 소비하지 않으므로 결정성에 영향이 없다.
     private static func repairToLogical(
         from guessingBoard: Board,
         removedCells: [(index: Int, value: Int)],
         target: Difficulty
-    ) -> Board? {
+    ) throws -> Board? {
         // 1) 단일 add-back 탐색
         for entry in removedCells.reversed() {
+            try Task.checkCancellation()
             guard guessingBoard.cells[entry.index].value == nil else { continue }
             var board = guessingBoard
             let (row, col) = Board.position(from: entry.index)
             board[row, col] = Cell(value: entry.value, isGiven: true)
 
-            let analysis = Solver.analyzeDifficulty(board: board, nodeLimit: nodeLimit)
+            let analysis = try Solver.analyzeDifficulty(board: board, nodeLimit: nodeLimit)
             if analysis.outcome == .solvedLogically, analysis.difficulty == target {
                 return board
             }
@@ -211,11 +224,12 @@ nonisolated enum PuzzleGenerator {
         // 2) 순차 누적 add-back 탐색
         var board = guessingBoard
         for entry in removedCells.reversed() {
+            try Task.checkCancellation()
             guard board.cells[entry.index].value == nil else { continue }
             let (row, col) = Board.position(from: entry.index)
             board[row, col] = Cell(value: entry.value, isGiven: true)
 
-            let analysis = Solver.analyzeDifficulty(board: board, nodeLimit: nodeLimit)
+            let analysis = try Solver.analyzeDifficulty(board: board, nodeLimit: nodeLimit)
             if analysis.outcome == .solvedLogically {
                 // 최초 논리 완결 지점. 목표 등급이면 채택, 아니면(대개 목표 미만) 실패.
                 return analysis.difficulty == target ? board : nil
@@ -228,6 +242,7 @@ nonisolated enum PuzzleGenerator {
 
     /// SystemRandomNumberGenerator를 사용하는 편의 overload.
     nonisolated static func generate(difficulty: Difficulty) throws -> GeneratedPuzzle {
+        try Task.checkCancellation()
         var rng = SystemRandomNumberGenerator()
         return try generate(difficulty: difficulty, rng: &rng)
     }
@@ -236,7 +251,7 @@ nonisolated enum PuzzleGenerator {
 
     /// Backtracking + 셔플로 랜덤 완성 보드를 생성한다.
     /// 첫 번째 행을 셔플하여 시작하고, MRV + 랜덤 후보 순서로 탐색한다.
-    private static func generateFilledBoard<G: RandomNumberGenerator>(rng: inout G) -> Board? {
+    private static func generateFilledBoard<G: RandomNumberGenerator>(rng: inout G) throws -> Board? {
         var board = Board.empty()
 
         // 첫 행을 1~9 셔플로 채움 (시드 다양성 확보)
@@ -249,7 +264,7 @@ nonisolated enum PuzzleGenerator {
         // 완성 보드 탐색도 solve/countSolutions와 동일한 노드 예산 안에서 끝낸다.
         // 제한을 소진한 attempt는 실패로 돌려 상위 maxAttempts 루프가 다음 seed 상태를 사용한다.
         var nodeCount = 0
-        if fillBoard(board: &board, startIndex: 9, nodeCount: &nodeCount, rng: &rng) {
+        if try fillBoard(board: &board, startIndex: 9, nodeCount: &nodeCount, rng: &rng) {
             return board
         }
         return nil
@@ -257,12 +272,16 @@ nonisolated enum PuzzleGenerator {
 
     /// 재귀 backtracking으로 보드를 채운다.
     /// 후보 순서를 셔플하여 매번 다른 완성 보드를 생성한다.
+    ///
+    /// 취소(6-3a): 재귀 노드 경계마다 확인한다. RNG 소비(shuffle) **전에** 확인하므로
+    /// 취소되지 않은 정상 경로의 RNG 소비 순서는 그대로다.
     private static func fillBoard<G: RandomNumberGenerator>(
         board: inout Board,
         startIndex: Int,
         nodeCount: inout Int,
         rng: inout G
-    ) -> Bool {
+    ) throws -> Bool {
+        try Task.checkCancellation()
         nodeCount += 1
         guard nodeCount <= nodeLimit else { return false }
 
@@ -280,7 +299,7 @@ nonisolated enum PuzzleGenerator {
         for value in candidates {
             if board.isValidPlacement(row: row, column: col, value: value) {
                 board[row, col] = Cell(value: value, isGiven: false)
-                if fillBoard(
+                if try fillBoard(
                     board: &board,
                     startIndex: idx + 1,
                     nodeCount: &nodeCount,
@@ -292,130 +311,6 @@ nonisolated enum PuzzleGenerator {
             }
         }
         return false
-    }
-
-    // MARK: - 6종 변환
-
-    /// 6종의 대칭 변환을 무작위 순서로 적용한다.
-    /// 숫자 치환, 밴드 내 행 교환, 스택 내 열 교환, 밴드 교환, 스택 교환, 전치.
-    private static func applyTransformations<G: RandomNumberGenerator>(
-        board: Board,
-        rng: inout G
-    ) -> Board {
-        var result = board
-
-        // 1. 숫자 레이블 치환 (1~9의 순열로 매핑)
-        result = permuteDigits(board: result, rng: &rng)
-
-        // 2. 밴드 내 행 교환 (각 3-행 밴드 내에서 행 셔플)
-        result = shuffleRowsWithinBands(board: result, rng: &rng)
-
-        // 3. 스택 내 열 교환 (각 3-열 스택 내에서 열 셔플)
-        result = shuffleColumnsWithinStacks(board: result, rng: &rng)
-
-        // 4. 밴드 교환 (3개 밴드의 순서 셔플)
-        result = shuffleBands(board: result, rng: &rng)
-
-        // 5. 스택 교환 (3개 스택의 순서 셔플)
-        result = shuffleStacks(board: result, rng: &rng)
-
-        // 6. 전치. 다른 변환의 셔플이 이미 무작위성을 제공하므로 조건 없이 실행해
-        // 합의된 여섯 연산이 모든 생성 attempt의 실제 파이프라인에 포함되도록 한다.
-        result = transpose(board: result)
-
-        return result
-    }
-
-    /// 숫자 레이블 치환: 1~9를 다른 순열로 매핑.
-    private static func permuteDigits<G: RandomNumberGenerator>(board: Board, rng: inout G) -> Board {
-        var mapping = Array(1...9)
-        mapping.shuffle(using: &rng)
-        // mapping[i-1] = i가 매핑되는 새 숫자
-
-        var newCells = board.cells
-        for i in 0..<81 {
-            if let value = newCells[i].value {
-                newCells[i] = Cell(value: mapping[value - 1], isGiven: newCells[i].isGiven)
-            }
-        }
-        return Board(cells: newCells)
-    }
-
-    /// 밴드 내 행 교환: 각 3-행 밴드 내에서 행을 셔플.
-    private static func shuffleRowsWithinBands<G: RandomNumberGenerator>(
-        board: Board, rng: inout G
-    ) -> Board {
-        var newCells = [Cell](repeating: Cell(), count: 81)
-        for band in 0..<3 {
-            var rows = [band * 3, band * 3 + 1, band * 3 + 2]
-            rows.shuffle(using: &rng)
-            for (newLocalRow, originalRow) in rows.enumerated() {
-                let newRow = band * 3 + newLocalRow
-                for col in 0..<9 {
-                    newCells[newRow * 9 + col] = board.cells[originalRow * 9 + col]
-                }
-            }
-        }
-        return Board(cells: newCells)
-    }
-
-    /// 스택 내 열 교환: 각 3-열 스택 내에서 열을 셔플.
-    private static func shuffleColumnsWithinStacks<G: RandomNumberGenerator>(
-        board: Board, rng: inout G
-    ) -> Board {
-        var newCells = [Cell](repeating: Cell(), count: 81)
-        for stack in 0..<3 {
-            var cols = [stack * 3, stack * 3 + 1, stack * 3 + 2]
-            cols.shuffle(using: &rng)
-            for (newLocalCol, originalCol) in cols.enumerated() {
-                let newCol = stack * 3 + newLocalCol
-                for row in 0..<9 {
-                    newCells[row * 9 + newCol] = board.cells[row * 9 + originalCol]
-                }
-            }
-        }
-        return Board(cells: newCells)
-    }
-
-    /// 밴드 교환: 3개 밴드(3행 단위)의 순서를 셔플.
-    private static func shuffleBands<G: RandomNumberGenerator>(board: Board, rng: inout G) -> Board {
-        var bands = [0, 1, 2]
-        bands.shuffle(using: &rng)
-        var newCells = [Cell](repeating: Cell(), count: 81)
-        for (newBand, originalBand) in bands.enumerated() {
-            for r in 0..<3 {
-                for col in 0..<9 {
-                    newCells[(newBand * 3 + r) * 9 + col] = board.cells[(originalBand * 3 + r) * 9 + col]
-                }
-            }
-        }
-        return Board(cells: newCells)
-    }
-
-    /// 스택 교환: 3개 스택(3열 단위)의 순서를 셔플.
-    private static func shuffleStacks<G: RandomNumberGenerator>(board: Board, rng: inout G) -> Board {
-        var stacks = [0, 1, 2]
-        stacks.shuffle(using: &rng)
-        var newCells = [Cell](repeating: Cell(), count: 81)
-        for (newStack, originalStack) in stacks.enumerated() {
-            for c in 0..<3 {
-                for row in 0..<9 {
-                    newCells[row * 9 + (newStack * 3 + c)] = board.cells[row * 9 + (originalStack * 3 + c)]
-                }
-            }
-        }
-        return Board(cells: newCells)
-    }
-
-    /// 전치: 행과 열을 교환.
-    private static func transpose(board: Board) -> Board {
-        var newCells = [Cell](repeating: Cell(), count: 81)
-        for row in 0..<9 {
-            for col in 0..<9 {
-                newCells[col * 9 + row] = board.cells[row * 9 + col]
-            }
-        }
-        return Board(cells: newCells)
     }
 
     // MARK: - Clue 제거 (목표 지향 정지)
@@ -450,11 +345,14 @@ nonisolated enum PuzzleGenerator {
     /// 실제 판정은 상위 generate()가 analyzeDifficulty로 다시 확인한다.
     ///
     /// - Note: nodeLimit/countSolutions 예산은 PuzzleGenerator.nodeLimit(100,000)와 동일.
+    ///
+    /// 취소(6-3a): 제거 루프의 매 반복 시작에서 확인한다. RNG를 소비하지 않으므로
+    /// (제거 순서는 진입 시 한 번만 셔플됨) 취소되지 않은 정상 경로에 영향이 없다.
     private static func removeClues<G: RandomNumberGenerator>(
         from board: Board,
         difficulty: Difficulty,
         rng: inout G
-    ) -> RemovalResult {
+    ) throws -> RemovalResult {
         // 목표 난이도별 최소 제거 바닥.
         // 바닥까지는 무조건 제거를 시도하여 난이도 하한을 확보하고,
         // 이후에는 목표 초과를 막는 방향으로 제어한다.
@@ -483,6 +381,7 @@ nonisolated enum PuzzleGenerator {
 
         var removed = 0
         for idx in indices {
+            try Task.checkCancellation()
             guard let cellValue = puzzle.cells[idx].value else { continue }
 
             // 임시 제거
@@ -491,7 +390,7 @@ nonisolated enum PuzzleGenerator {
             puzzle[row, col] = Cell(value: nil, isGiven: false)
 
             // 유일해 검증: one 이외(zero/multiple/exhausted)는 즉시 rollback
-            let solutionCount = Solver.countSolutions(board: puzzle, upTo: 2, nodeLimit: nodeLimit)
+            let solutionCount = try Solver.countSolutions(board: puzzle, upTo: 2, nodeLimit: nodeLimit)
             guard solutionCount == .one else {
                 puzzle[row, col] = backup
                 continue
@@ -503,7 +402,7 @@ nonisolated enum PuzzleGenerator {
             guard removed >= minRemovals else { continue }
 
             // 바닥 이후: 난이도를 분석하여 목표 지향으로 정지/rollback을 결정한다.
-            let analysis = Solver.analyzeDifficulty(board: puzzle, nodeLimit: nodeLimit)
+            let analysis = try Solver.analyzeDifficulty(board: puzzle, nodeLimit: nodeLimit)
 
             switch analysis.outcome {
             case .solvedLogically:
@@ -525,7 +424,7 @@ nonisolated enum PuzzleGenerator {
                 // 그 지점이 목표 등급이면 논리 완결 목표로 즉시 채택한다.
                 // 추측 보드 자체의 논리 부분 등급과 무관하게 시도한다(add-back 경로가
                 // 목표 등급 논리 완결 구간을 지날 수 있다).
-                if let repaired = repairToLogical(from: puzzle, removedCells: removedCells,
+                if let repaired = try repairToLogical(from: puzzle, removedCells: removedCells,
                                                   target: difficulty) {
                     return RemovalResult(puzzle: repaired, guessingCandidate: guessingCandidate)
                 }

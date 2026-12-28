@@ -6,6 +6,8 @@
 //
 // 실행 경계: Solver.swift의 규약과 같다 — 모든 API는 nonisolated 동기 함수이고,
 // MainActor 호출자(GameViewModel)는 Task.detached로 감싸야 한다.
+// resolve(values:isGiven:solution:)는 throwing이다(6-3a) — Solver.nextLogicalStep의
+// CancellationError를 변환하지 않고 그대로 전파한다.
 //
 // 입력은 values + isGiven + solution뿐이다. **플레이어의 연필 메모는 입력이 아니다.**
 // (REQUIREMENTS 05절 미결 항목 결론) 메모를 근거로 삼으면
@@ -206,11 +208,17 @@ nonisolated enum HintEngine {
     ///    이미 놓인 칸은 공개하면 중복 숫자를 만들므로 대상이 아니다.
     ///
     /// 동일 입력에 대해 항상 동일한 결과를 반환한다(Solver.nextLogicalStep의 결정성 + 최소 index 타이브레이크).
+    ///
+    /// 취소(6-3a): `Solver.nextLogicalStep`이 throwing으로 전환됐으므로 그 경로의
+    /// `CancellationError`를 그대로 전파한다. "단발 호출이라 보류"는 채택하지 않는다 —
+    /// `HintEngine.resolve` → `Solver.nextLogicalStep` → 8개 기법 탐색까지 전체가 하나의
+    /// bounded 작업이고, 그 안의 기법 탐색 경계 probe가 이 함수의 취소 응답성을 제공한다.
     nonisolated static func resolve(
         values: [Int?],
         isGiven: [Bool],
         solution: [Int]
-    ) -> HintResolution {
+    ) throws -> HintResolution {
+        try Task.checkCancellation()
         guard values.count == 81, isGiven.count == 81, solution.count == 81 else {
             return .unavailable
         }
@@ -227,7 +235,7 @@ nonisolated enum HintEngine {
         }
 
         // 2) 논리 단계 탐색. 이 시점의 보드는 정답의 부분집합이므로 솔버의 결론도 정답과 일치한다.
-        if let step = Solver.nextLogicalStep(board: board) {
+        if let step = try Solver.nextLogicalStep(board: board) {
             let hintStep = Self.hintStep(from: step, board: board)
             // 불변식 가드: 솔버 결론이 정답과 어긋나면 논리로 제시하지 않고 reveal로 강등한다.
             // 위 부분집합 논증이 깨지는 경우(솔버 결함 등)에 플레이어를 오답으로 유도하지 않기 위한 안전망이다.

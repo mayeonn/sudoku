@@ -1059,7 +1059,7 @@ struct GameViewModelTests {
         )
 
         model.startIfNeeded()
-        await factoryStarted.waitAsync()
+        try await factoryStarted.waitAsync()
         model.cancelGenerationAndSave()
         releaseFactory.signal()
         try await Task.sleep(nanoseconds: 50_000_000)
@@ -1451,6 +1451,14 @@ private enum TestRepositoryError: Error {
     case forced
 }
 
+/// 테스트 전용 타임아웃 오류. 취소 전파 회귀로 신호가 영원히 오지 않을 때, 테스트를
+/// 900초 상한까지 매달아 두는 대신 즉시 실패시킨다(GameViewModelCancellationTests의
+/// 동명 목적을 가진 SignalTimeoutError와 같은 패턴).
+private struct AsyncSemaphoreTimeoutError: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
 private final class AsyncSemaphore: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
 
@@ -1458,13 +1466,27 @@ private final class AsyncSemaphore: @unchecked Sendable {
         semaphore.signal()
     }
 
-    func wait() {
-        self.semaphore.wait()
+    /// 신호가 올 때까지 현재 스레드를 막는다(off-main 컨텍스트 전용). 회귀로 신호가
+    /// 영원히 오지 않으면 bounded timeout 후 fatalError로 멈춰, 900초 watchdog까지
+    /// 매달리는 대신 즉시 원인을 드러낸다. 이 메서드는 CPU-bound factory 클로저 안에서
+    /// 동기적으로 호출되어 throw를 전파할 수 없으므로(non-throwing factory 시그니처),
+    /// SignalTimeoutError를 throw하는 대신 fatalError로 실패를 알린다.
+    func wait(timeoutSeconds: TimeInterval = 10) {
+        guard semaphore.wait(timeout: .now() + timeoutSeconds) == .success else {
+            fatalError("AsyncSemaphore.wait timed out after \(timeoutSeconds)s — 취소 전파 회귀 가능성")
+        }
     }
 
-    func waitAsync() async {
-        await Task.detached {
-            self.semaphore.wait()
-        }.value
+    /// MainActor를 막지 않는 비차단 대기. bounded timeout 내에 신호가 오지 않으면 throw한다.
+    func waitAsync(timeoutSeconds: TimeInterval = 10) async throws {
+        let didSignal = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = self.semaphore.wait(timeout: .now() + timeoutSeconds)
+                continuation.resume(returning: result == .success)
+            }
+        }
+        guard didSignal else {
+            throw AsyncSemaphoreTimeoutError(message: "신호를 \(timeoutSeconds)초 안에 받지 못했다(타임아웃)")
+        }
     }
 }

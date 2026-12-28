@@ -32,13 +32,13 @@ struct HintEngineTests {
 
     // MARK: - 논리 단계
 
-    @Test func placementTechniqueIsOfferedForSolvableBoard() {
+    @Test func placementTechniqueIsOfferedForSolvableBoard() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         values[40] = nil
         let isGiven = values.map { $0 != nil }
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         guard case .logical(let step) = resolution else {
             Issue.record("논리 단계를 기대했지만 \(resolution)")
@@ -59,13 +59,13 @@ struct HintEngineTests {
         let board = makeBoard(
             "200039675000060492690702831406020000102980006930600120000090260520306010069210503"
         )
-        let (result, solvedBoard) = Solver.solve(board: board)
+        let (result, solvedBoard) = try Solver.solve(board: board)
         #expect(result == .solved)
         let solution = try #require(solvedBoard).cells.map { $0.value! }
         let values = board.cells.map(\.value)
         let isGiven = board.cells.map { $0.value != nil }
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         guard case .logical(let step) = resolution else {
             Issue.record("논리 단계를 기대했지만 \(resolution)")
@@ -100,12 +100,12 @@ struct HintEngineTests {
         let board = makeBoard(
             "000005734879320061430007290200048070004602380100000405360801940941200800528403607"
         )
-        let (result, solvedBoard) = Solver.solve(board: board)
+        let (result, solvedBoard) = try Solver.solve(board: board)
         #expect(result == .solved)
         let solution = try #require(solvedBoard).cells.map { $0.value! }
         let values = board.cells.map(\.value)
 
-        let resolution = HintEngine.resolve(
+        let resolution = try HintEngine.resolve(
             values: values,
             isGiven: board.cells.map { $0.value != nil },
             solution: solution
@@ -141,13 +141,13 @@ struct HintEngineTests {
         let board = makeBoard(
             "000005734879320061430007290200048070004602380100000405360801940941200800528403607"
         )
-        let (_, solvedBoard) = Solver.solve(board: board)
+        let (_, solvedBoard) = try Solver.solve(board: board)
         let solution = try #require(solvedBoard).cells.map { $0.value! }
         let values = board.cells.map(\.value)
         let isGiven = board.cells.map { $0.value != nil }
 
-        let first = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
-        let second = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let first = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let second = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
         #expect(first == second)
     }
 
@@ -163,7 +163,7 @@ struct HintEngineTests {
         let board = makeBoard(
             "080000309000700500006002807001903005070000900040000080002401000064085002000000050"
         )
-        let (result, solvedBoard) = Solver.solve(board: board)
+        let (result, solvedBoard) = try Solver.solve(board: board)
         #expect(result == .solved)
         let solution = try #require(solvedBoard).cells.map { $0.value! }
         let isGiven = board.cells.map { $0.value != nil }
@@ -173,7 +173,7 @@ struct HintEngineTests {
         var current = board.cells.map(\.value)
         var found: HintStep?
         for _ in 0..<81 {
-            let resolution = HintEngine.resolve(values: current, isGiven: isGiven, solution: solution)
+            let resolution = try HintEngine.resolve(values: current, isGiven: isGiven, solution: solution)
             guard case .logical(let step) = resolution else { break }
             guard step.technique == .nakedSingle else {
                 if step.technique == .hiddenSingle { found = step }
@@ -255,7 +255,7 @@ struct HintEngineTests {
 
     /// 정답 공개 경로에는 기법 근거가 없다. 근거 페이지도 나타나지 않아야 한다 —
     /// 없는 근거를 지어내면 "오답 위치를 지목하지 않는다"(5단계 결론)를 우회한다.
-    @Test func revealCarriesNoEvidence() {
+    @Test func revealCarriesNoEvidence() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         values[40] = nil
@@ -263,7 +263,7 @@ struct HintEngineTests {
         let isGiven = values.map { $0 != nil }
         values[41] = solution[41] == 9 ? 1 : solution[41] + 1
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
         #expect(!resolution.hasEvidence)
         #expect(resolution.hintHighlight.evidenceIndices.isEmpty)
         #expect(!HintResolution.unavailable.hasEvidence)
@@ -271,7 +271,7 @@ struct HintEngineTests {
 
     // MARK: - fallback: 정답 한 칸 공개
 
-    @Test func wrongPlacedValueDowngradesToReveal() {
+    @Test func wrongPlacedValueDowngradesToReveal() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         values[40] = nil
@@ -280,7 +280,7 @@ struct HintEngineTests {
         // 41번 칸에 정답이 아닌 값을 넣는다.
         values[41] = solution[41] == 9 ? 1 : solution[41] + 1
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         guard case .reveal(let reveal) = resolution else {
             Issue.record("정답 공개를 기대했지만 \(resolution)")
@@ -292,19 +292,19 @@ struct HintEngineTests {
         #expect(resolution.hintHighlight.targetIndices == [40])
     }
 
-    @Test func boardWithoutLogicalStepFallsBackToReveal() {
+    @Test func boardWithoutLogicalStepFallsBackToReveal() throws {
         // 완전히 빈 보드에서는 8개 기법 어느 것도 성립하지 않는다.
         let solution = solvedValues()
         let values = [Int?](repeating: nil, count: 81)
         let isGiven = [Bool](repeating: false, count: 81)
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         // 후보 수가 모두 같으므로 최소 index로 결정된다(결정성).
         #expect(resolution == .reveal(HintReveal(index: 0, value: solution[0])))
     }
 
-    @Test func revealAlwaysPicksAnEmptyCellWithTheCorrectValue() {
+    @Test func revealAlwaysPicksAnEmptyCellWithTheCorrectValue() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         for index in [10, 25, 40, 63] { values[index] = nil }
@@ -312,7 +312,7 @@ struct HintEngineTests {
         // 오답을 하나 남겨 논리 경로를 막고 fallback을 강제한다.
         values[10] = solution[10] == 9 ? 1 : solution[10] + 1
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         guard case .reveal(let reveal) = resolution else {
             Issue.record("정답 공개를 기대했지만 \(resolution)")
@@ -328,7 +328,7 @@ struct HintEngineTests {
     /// 40번의 후보에서 정답 비트가 지워져 후보 수가 0이 된다. "후보 수 최소"만 보면 이 칸이
     /// 항상 1등이 되지만, 공개해서 적용하면 같은 행에 같은 숫자가 두 개 보이게 되어
     /// 힌트가 규칙 위반을 만든 것처럼 읽힌다. 정답 값이 아직 후보인 칸(0번)을 골라야 한다.
-    @Test func revealSkipsEmptyCellWhoseSolutionWasErasedByAWrongValue() {
+    @Test func revealSkipsEmptyCellWhoseSolutionWasErasedByAWrongValue() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         values[0] = nil
@@ -344,7 +344,7 @@ struct HintEngineTests {
         #expect(CandidateGrid.count(of: candidates[40]) == 0)
         #expect(CandidateGrid.count(of: candidates[0]) > 0)
 
-        let resolution = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let resolution = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         #expect(resolution == .reveal(HintReveal(index: 0, value: solution[0])))
     }
@@ -358,7 +358,7 @@ struct HintEngineTests {
     /// 놓이고, 즉시 오답 모드가 꺼진 판에서는 오답 칸이 표시조차 되지 않아
     /// "힌트가 표시 없이 규칙 위반을 만들고 무료 힌트를 소모했다"가 된다.
     /// unavailable은 회복 가능하다(오답을 지우면 힌트가 다시 동작한다).
-    @Test func revealIsUnavailableWhenEverySolutionCandidateWasErasedByAWrongValue() {
+    @Test func revealIsUnavailableWhenEverySolutionCandidateWasErasedByAWrongValue() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         values[40] = nil
@@ -373,41 +373,41 @@ struct HintEngineTests {
         #expect(candidates[40] & CandidateGrid.bit(for: solution[40]) == 0)
         #expect(CandidateGrid.count(of: candidates[40]) == 0)
 
-        #expect(HintEngine.resolve(values: values, isGiven: isGiven, solution: solution) == .unavailable)
+        #expect(try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution) == .unavailable)
     }
 
-    @Test func filledBoardIsUnavailableSoNoHintIsConsumed() {
+    @Test func filledBoardIsUnavailableSoNoHintIsConsumed() throws {
         let solution = solvedValues()
         let values: [Int?] = solution.map { Optional($0) }
         let isGiven = [Bool](repeating: false, count: 81)
 
-        #expect(HintEngine.resolve(values: values, isGiven: isGiven, solution: solution) == .unavailable)
+        #expect(try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution) == .unavailable)
     }
 
-    @Test func filledBoardWithWrongValueIsAlsoUnavailable() {
+    @Test func filledBoardWithWrongValueIsAlsoUnavailable() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         values[0] = solution[0] == 9 ? 1 : solution[0] + 1
         let isGiven = [Bool](repeating: false, count: 81)
 
         // 공개할 빈 칸이 없으면 오답이 있어도 보여줄 것이 없다.
-        #expect(HintEngine.resolve(values: values, isGiven: isGiven, solution: solution) == .unavailable)
+        #expect(try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution) == .unavailable)
     }
 
-    @Test func malformedInputIsUnavailable() {
-        #expect(HintEngine.resolve(values: [], isGiven: [], solution: []) == .unavailable)
+    @Test func malformedInputIsUnavailable() throws {
+        #expect(try HintEngine.resolve(values: [], isGiven: [], solution: []) == .unavailable)
     }
 
     // MARK: - 결정성
 
-    @Test func repeatedResolveReturnsSameResult() {
+    @Test func repeatedResolveReturnsSameResult() throws {
         let solution = solvedValues()
         var values: [Int?] = solution.map { Optional($0) }
         for index in [3, 17, 40, 56, 72] { values[index] = nil }
         let isGiven = values.map { $0 != nil }
 
-        let first = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
-        let second = HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let first = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
+        let second = try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
 
         #expect(first == second)
     }

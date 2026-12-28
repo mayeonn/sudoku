@@ -90,35 +90,34 @@ export NSUnbufferedIO=YES
 # 검증 시간 상한(초). 0이면 상한 없음.
 # 목적: 느려진 테스트 하나가 호출자의 전체 시간 예산을 소진하는 것을 막는다.
 # 상한을 넘기면 xcodebuild를 종료하고 exit 124로 끝내 "검증이 너무 오래 걸림"을 분명히 알린다.
-# macOS에는 GNU timeout이 없어 watchdog 서브셸로 구현한다.
+#
+# macOS에는 GNU timeout이 없다. 이전에는 백그라운드 `sleep $TIMEOUT` 서브셸(watchdog)로
+# 직접 구현했으나, "자식이 끝났다"와 "부모가 그 사실을 관측했다" 사이의 간극을 셸의
+# wait/kill -0/trap만으로는 원자적으로 없앨 수 없었다 — 실제 재현에서 xcodebuild는 이미
+# 사라졌는데 `sleep 600`이 PPID 1(고아)로 남아 파이프라인이 계속 막히는 사례가 나왔다.
+# 지금은 `scripts/run_with_timeout.py`(Python 프로세스 감시자, subprocess.Popen.communicate의
+# 자체 타임아웃 메커니즘 사용, 별도 sleep/워치독 프로세스 없음)에 위임한다. 이 스크립트는
+# 그 결과 상태를 그대로 반환한다.
 TEST_TIMEOUT_SECONDS="${TEST_TIMEOUT_SECONDS:-900}"
 
+# TERM 후 KILL로 넘어가기까지 기다리는 상한(초). xcodebuild가 결과 번들 마무리나
+# 자식 프로세스(테스트 러너, XPC 브리지) 정리를 위해 TERM에 짧게 반응할 시간을 준다.
+TEST_KILL_GRACE_SECONDS="${TEST_KILL_GRACE_SECONDS:-15}"
+
+RUN_WITH_TIMEOUT_SCRIPT="$ROOT_DIR/scripts/run_with_timeout.py"
+
+# run_with_timeout()는 각 호출 지점에서 이 스크립트의 마지막 동작이다(뒤에 정리할 상태가
+# 없다) — 그래서 별도 자식으로 fork하는 대신 `exec`로 이 셸 프로세스 자체를
+# run_with_timeout.py로 교체한다. fork였다면 이 셸이 python3 자식을 기다리는 동안
+# 자신에게 온 INT/TERM을 별도로 처리해야 했고, 셸이 신호를 받아 트랩을 실행하는 시점과
+# python3 자식이 같은 신호를 받는 시점 사이에 아주 짧은 간극이 생긴다(둘 다 같은 신호를
+# 받긴 하지만 "셸이 트랩 실행 중일 때 자식은 아직 정리를 시작하지 않았을 수 있다"는 순서
+# 보장이 없다). `exec`는 이 셸 프로세스의 PID를 그대로 python3가 물려받으므로 그런
+# 중간 지연 자체가 없다 — 신호는 처음부터 run_with_timeout.py의 핸들러로 직행한다.
+# exec가 성공하면 이 스크립트의 나머지 줄(trap 포함)은 실행되지 않으므로 INT/TERM 트랩은
+# 두지 않는다 — 있어도 exec 이후에는 무의미하다.
 run_with_timeout() {
-  if [[ "$TEST_TIMEOUT_SECONDS" -le 0 ]]; then
-    "$@"
-    return $?
-  fi
-
-  "$@" &
-  local command_pid=$!
-
-  ( sleep "$TEST_TIMEOUT_SECONDS"; kill -TERM "$command_pid" 2>/dev/null ) &
-  local watchdog_pid=$!
-
-  local status=0
-  wait "$command_pid" || status=$?
-
-  # watchdog이 아직 대기 중이면 정리한다.
-  kill "$watchdog_pid" 2>/dev/null || true
-  wait "$watchdog_pid" 2>/dev/null || true
-
-  # SIGTERM(128+15)으로 종료됐다면 watchdog이 끊은 것으로 간주한다.
-  if [[ "$status" -eq 143 ]]; then
-    echo "==> 검증이 ${TEST_TIMEOUT_SECONDS}초 상한을 초과해 중단했습니다." >&2
-    echo "==> 느린 테스트를 확인하거나 TEST_TIMEOUT_SECONDS로 상한을 조정하세요." >&2
-    return 124
-  fi
-  return "$status"
+  exec python3 "$RUN_WITH_TIMEOUT_SCRIPT" "$TEST_TIMEOUT_SECONDS" "$TEST_KILL_GRACE_SECONDS" -- "$@"
 }
 
 echo "==> mode: $MODE"

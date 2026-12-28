@@ -30,7 +30,7 @@ struct PuzzleGeneratorTests {
         let generated = try PuzzleGenerator.generate(difficulty: .easy, rng: &rng)
 
         // 유일해 확인
-        let count = Solver.countSolutions(board: generated.puzzle, upTo: 2)
+        let count = try Solver.countSolutions(board: generated.puzzle, upTo: 2)
         #expect(count == .one)
     }
 
@@ -75,7 +75,7 @@ struct PuzzleGeneratorTests {
         var rng = SeededRandomNumberGenerator(seed: 42)
         let generated = try PuzzleGenerator.generate(difficulty: .easy, rng: &rng)
 
-        let (result, solved) = Solver.solve(board: generated.puzzle)
+        let (result, solved) = try Solver.solve(board: generated.puzzle)
         #expect(result == .solved)
         let solvedBoard = try #require(solved)
 
@@ -148,16 +148,16 @@ struct PuzzleGeneratorTests {
 
         // 추가적으로 빈 셀을 하나 더 제거하면 multiple solutions가 될 수 있음
         // 하지만 생성된 퍼즐 자체는 반드시 unique
-        let count = Solver.countSolutions(board: generated.puzzle, upTo: 2)
+        let count = try Solver.countSolutions(board: generated.puzzle, upTo: 2)
         #expect(count == .one)
     }
 
     // MARK: - countSolutions exhausted가 유일해로 간주되지 않는 테스트
 
-    @Test func exhaustedNotTreatedAsUnique() {
+    @Test func exhaustedNotTreatedAsUnique() throws {
         // nodeLimit=1로 countSolutions 호출 → exhausted
         let board = Board.empty()
-        let count = Solver.countSolutions(board: board, upTo: 2, nodeLimit: 1)
+        let count = try Solver.countSolutions(board: board, upTo: 2, nodeLimit: 1)
         #expect(count == .exhausted)
         // exhausted ≠ one (유일해 아님)
         #expect(count != .one)
@@ -199,7 +199,7 @@ struct PuzzleGeneratorTests {
             #expect(generated.analysis.outcome == .solvedLogically)
             #expect(generated.analysis.requiresGuessing == false)
             // 유일해 보장
-            #expect(Solver.countSolutions(board: generated.puzzle, upTo: 2) == .one)
+            #expect(try Solver.countSolutions(board: generated.puzzle, upTo: 2) == .one)
 
             // 난이도별 기법 경계 확인
             if let highest = generated.analysis.highestTechnique {

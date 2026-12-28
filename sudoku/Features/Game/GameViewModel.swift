@@ -57,7 +57,15 @@ final class GameViewModel {
     private(set) var loadState: LoadState = .loading
     private(set) var hintSession: HintSession?
     private(set) var isResolvingHint = false
-    @ObservationIgnored private var generationTask: Task<Void, Never>?
+    /// **가장 최근에 시작된** 퍼즐 생성 detached worker. 취소된 뒤에는 nil이다.
+    ///
+    /// getter가 internal인 것은 `hintTask`와 같은 이유의 의도적 노출이다(6-3a 리뷰 반영) —
+    /// 테스트가 `await model.generationTask?.value`로 **실제 worker 완료**를 기다린 뒤에야
+    /// 단정하고 반환할 수 있게 한다. 이 프로퍼티가 없으면 테스트는 임의 sleep으로 "충분히
+    /// 기다렸다"고 가정해야 하는데, 그 가정은 느린 CI 환경에서 깨지거나(false negative) 실제
+    /// 경합을 놓칠 수 있다(worker가 아직 안 끝났는데 통과). setter는 계속 private로 남겨
+    /// 생산 코드 쓰기 경로는 startIfNeeded/cancelGenerationAndSave 두 곳으로 제한한다.
+    @ObservationIgnored private(set) var generationTask: Task<Void, Never>?
     /// **가장 최근에 시작된** 힌트 해석 Task. 취소된 뒤에는 nil이다.
     ///
     /// 보관하는 이유(생산 코드 요구): 화면 이탈 시 취소해야 한다. 보관하지 않으면
@@ -190,36 +198,51 @@ final class GameViewModel {
             return
         }
         guard state == nil, loadState == .loading, generationTask == nil else { return }
-        generationTask = Task { [requestedDifficulty, puzzleFactory, errorLimitEnabled] in
+        let requested = requestedDifficulty
+        let factory = puzzleFactory
+        // generationTask는 wrapper가 아니라 factory를 직접 실행하는 detached worker 자체다(6-3a).
+        // MainActor 문맥을 상속하지 않으므로 동기 factory 실행이 MainActor를 점유하지 않고,
+        // 바깥에서 이 Task를 취소하면 실행 중인 factory 호출까지 그대로 취소 신호를 받는다
+        // (factory 구현이 Task.checkCancellation()을 관찰하는 경우 — PuzzleGenerator가 그렇다).
+        // 게시는 완료 후 MainActor.run으로만 hop하고, 그 안에서 취소를 다시 확인해
+        // "취소를 무시하는 factory가 반환해도 화면을 떠난 뒤 상태가 갱신되지 않는다"는
+        // 회귀 가드를 유지한다.
+        generationTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Result<GeneratedPuzzle, Error>
             do {
-                let requested = requestedDifficulty
-                let factory = puzzleFactory
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try factory(requested)
-                }.value
-                guard !Task.isCancelled else {
-                    generationTask = nil
-                    return
-                }
-                state = GameState(
-                    generatedPuzzle: result, requestedDifficulty: requested, mistakeLimit: errorLimitEnabled ? 3 : nil)
-                loadState = .ready
-                saveProgress()
-                generationTask = nil
-            } catch is CancellationError {
-                generationTask = nil
+                outcome = .success(try factory(requested))
             } catch {
-                guard !Task.isCancelled else {
-                    generationTask = nil
-                    return
+                outcome = .failure(error)
+            }
+            await MainActor.run {
+                guard let self else { return }
+                // post-await 취소 가드(회귀 방지): 어떤 factory 구현이 취소를 무시하고
+                // 정상 반환하거나 던져도, 이 시점에 Task가 이미 취소됐으면 아무 상태도
+                // 게시하지 않는다. generationTask 슬롯 정리도 취소 경로에서는 하지 않는다 —
+                // cancelGenerationAndSave가 이미 슬롯을 nil로 만들었고, 여기서 다시 손대면
+                // 취소 직후 시작된 다음 generation의 슬롯을 지울 위험이 있다.
+                guard !Task.isCancelled else { return }
+                switch outcome {
+                case .success(let result):
+                    self.state = GameState(
+                        generatedPuzzle: result, requestedDifficulty: requested,
+                        mistakeLimit: self.errorLimitEnabled ? 3 : nil)
+                    self.loadState = .ready
+                    self.saveProgress()
+                case .failure(is CancellationError):
+                    break
+                case .failure:
+                    self.loadState = .failed("퍼즐을 생성하지 못했습니다.")
                 }
-                loadState = .failed("퍼즐을 생성하지 못했습니다.")
-                generationTask = nil
+                self.generationTask = nil
             }
         }
     }
 
     func cancelGenerationAndSave() {
+        // generationTask는 이제 factory를 직접 실행하는 detached worker 자체이므로(6-3a),
+        // 이 cancel() 호출이 실제로 실행 중인 factory 호출에 취소 신호를 전달한다(이전 이중
+        // Task 래퍼 구조에서는 바깥 취소가 안쪽 Task.detached로 전파되지 않는 결함이 있었다).
         generationTask?.cancel()
         generationTask = nil
         // 화면을 떠나면 힌트 해석도 버린다. 취소된 Task의 결과가 도착해도
@@ -227,6 +250,9 @@ final class GameViewModel {
         // generationTask와 같은 관례로 참조까지 비운다(취소는 Task 자체에 남으므로 가드는
         // 그대로 동작한다). 비우는 근거는 "취소한 뒤에는 기다릴 요청이 없다"는 것뿐이다 —
         // hintTask가 non-nil이라고 해서 해석 중이라는 뜻은 아니다(아래 프로퍼티 주석 참조).
+        // hintTask는 generationTask와 같은 패턴으로(6-3a) HintEngine.resolve를 직접 실행하는
+        // detached task 자체이므로, 이 cancel()이 실행 중인 resolve 호출에 취소 신호를 그대로
+        // 전달한다.
         hintTask?.cancel()
         hintTask = nil
         isResolvingHint = false
@@ -369,6 +395,14 @@ final class GameViewModel {
 
     /// 힌트 요청. 솔버는 nonisolated 동기 API이므로 Solver.swift의 규약대로 Task.detached로 감싼다.
     /// 연속 탭은 `isResolvingHint`(해석 중)와 `hintSession != nil`(시트 열림)이 함께 막는다.
+    ///
+    /// `hintTask`는 기존 `Task<Void, Never>` 관측 계약(`await model.hintTask?.value`)을
+    /// 유지한다. generationTask와 같은 패턴으로(6-3a) wrapper와 별도 compute handle을 두지
+    /// 않고, `HintEngine.resolve`를 직접 실행하는 detached task 자체를 보관한다. 바깥에서
+    /// cancel()을 호출하면 실행 중인 resolve 호출이 그 신호를 그대로 받는다(resolve 내부의
+    /// Task.checkCancellation()이 관찰한다). `HintEngine.resolve`가 throwing이므로(6-3a)
+    /// CancellationError를 포함한 실패는 `finishHintResolution`에 전달하지 않는다
+    /// (post-await 취소 가드와 동치인 조기 반환).
     func requestHint() {
         guard canUseHint, let state else { return }
         isResolvingHint = true
@@ -376,11 +410,26 @@ final class GameViewModel {
         let values = state.values
         let isGiven = state.isGiven
         let solution = state.solutionBoard
-        hintTask = Task {
-            let resolution = await Task.detached(priority: .userInitiated) {
-                HintEngine.resolve(values: values, isGiven: isGiven, solution: solution)
-            }.value
-            finishHintResolution(resolution, requestedValues: values)
+        hintTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Result<HintResolution, Error>
+            do {
+                outcome = .success(try HintEngine.resolve(values: values, isGiven: isGiven, solution: solution))
+            } catch {
+                outcome = .failure(error)
+            }
+            await MainActor.run {
+                guard let self else { return }
+                switch outcome {
+                case .success(let resolution):
+                    self.finishHintResolution(resolution, requestedValues: values)
+                case .failure:
+                    // CancellationError(또는 재전파된 다른 취소)는 결과를 게시하지 않는다.
+                    // finishHintResolution의 Task.isCancelled 가드와 동치이지만, 실패를
+                    // 세분화하지 않고 여기서 조기에 막아 취소 외의 오류도 조용히 폐기한다
+                    // (힌트 실패를 사용자 오류로 노출하지 않는다는 기존 계약).
+                    break
+                }
+            }
         }
     }
 

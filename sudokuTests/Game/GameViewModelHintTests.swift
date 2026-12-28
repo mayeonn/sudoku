@@ -610,7 +610,9 @@ struct GameViewModelHintTests {
         let raw = "200039675000060492690702831406020000102980006930600120000090260520306010069210503"
         let puzzle: [Int?] = Array(raw).map { $0 == "0" ? nil : Int(String($0)) }
         let board = Board(cells: puzzle.map { Cell(value: $0, isGiven: $0 != nil) })
-        let (result, solved) = Solver.solve(board: board)
+        // 고정 fixture이므로 취소·실패 가능성이 없다. try!는 이 전제를 명시한다
+        // (Solver.solve가 6-3a에서 throwing으로 전환됐다).
+        let (result, solved) = try! Solver.solve(board: board)
         precondition(result == .solved, "X-Wing 픽스처는 풀 수 있어야 한다")
         let solution = solved!.cells.map { $0.value! }
         return GameState(
