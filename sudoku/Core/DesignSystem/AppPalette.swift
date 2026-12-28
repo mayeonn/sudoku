@@ -16,6 +16,23 @@ enum AppPalette {
     /// 앱 accent의 단일 원천은 Asset Catalog의 AccentColor다.
     static let accent = Color.accentColor
 
+    /// 결과 화면의 상위 성취색. 기본 CTA의 파란 accent와 역할을 분리하면서도
+    /// 밝은 배경에서 제목과 점수가 충분히 선명하게 읽히는 teal을 사용한다.
+    static let celebrationText = Color(
+        uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor.systemTeal.resolvedColor(with: traits)
+            }
+            return UIColor(red: 0.00, green: 0.48, blue: 0.46, alpha: 1)
+        }
+    )
+    static let celebrationFill = adaptiveFill(
+        base: { _ in .systemTeal },
+        lightAlpha: 0.16,
+        darkAlpha: 0.24,
+        highContrastAlpha: 0.32
+    )
+
     static let relatedFill = accent.opacity(0.08)
     static let sameNumberFill = adaptiveFill(
         base: { _ in .systemTeal },

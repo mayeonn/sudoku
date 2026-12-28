@@ -9,6 +9,20 @@
 struct TerminalGameFinalizationResult {
     let state: GameState
     let requiresRetryBeforeExit: Bool
+    /// 이번 완료에서 축하할 상위 성취(없으면 nil). 완료 기록이 실제로 저장되는 경로에서만
+    /// 정해지고, 실패·멱등 재시도·fetch 실패에서는 nil이다(없는 축하를 띄우지 않는다).
+    /// 메모리 전용 신호이며 영속화하지 않는다.
+    let celebration: Celebration?
+
+    init(
+        state: GameState,
+        requiresRetryBeforeExit: Bool,
+        celebration: Celebration? = nil
+    ) {
+        self.state = state
+        self.requiresRetryBeforeExit = requiresRetryBeforeExit
+        self.celebration = celebration
+    }
 }
 
 @MainActor
@@ -51,6 +65,7 @@ struct FinalizeTerminalGameUseCase {
             )
         }
 
+        var celebration: Celebration?
         do {
             if terminalState.isCompleted, !terminalState.hasRecordedCompletion {
                 guard
@@ -64,6 +79,10 @@ struct FinalizeTerminalGameUseCase {
                         requiresRetryBeforeExit: false
                     )
                 }
+                // 축하 판정은 insert 직전의 기존 기록만 봐야 한다. 저장 뒤에 비교하면 방금 넣은
+                // 기록이 포함돼 항상 "최고 이상"이 되고, 멱등 재시도에서도 뒤집힌다. 이 블록은
+                // 실제로 저장이 일어나는 단 한 번만 실행되므로 여기서 계산한다.
+                celebration = Self.celebration(for: record, recordStore: recordStore)
                 try recordStore.save(record)
                 terminalState.hasRecordedCompletion = true
             }
@@ -76,7 +95,31 @@ struct FinalizeTerminalGameUseCase {
         }
         return TerminalGameFinalizationResult(
             state: terminalState,
-            requiresRetryBeforeExit: false
+            requiresRetryBeforeExit: false,
+            celebration: celebration
         )
+    }
+
+    /// 저장 전 같은 난이도의 기존 기록과 비교해 성립한 축하 중 가장 높은 하나를 고른다.
+    /// 같은 난이도의 기록이 없으면 최고 점수로 본다. 기록 조회가 실패하면 축하를 띄우지 않도록 nil.
+    private static func celebration(
+        for record: CompletedGameRecord,
+        recordStore: any LocalGameRecordStore
+    ) -> Celebration? {
+        guard let existing = try? recordStore.fetchAll() else { return nil }
+        let sameDifficulty = existing.filter { $0.difficulty == record.difficulty }
+        // 같은 난이도 첫 기록이면 비교 대상이 없으니 당연히 최고 점수다.
+        guard !sameDifficulty.isEmpty else { return .bestScore }
+
+        var candidates: [Celebration] = []
+        if let bestScore = sameDifficulty.map(\.score).max(), record.score > bestScore {
+            candidates.append(.bestScore)
+        }
+        if let bestTime = sameDifficulty.map(\.elapsedSeconds).min(),
+            record.elapsedSeconds < bestTime
+        {
+            candidates.append(.bestTime)
+        }
+        return Celebration.highest(from: candidates)
     }
 }
