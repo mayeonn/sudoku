@@ -145,7 +145,7 @@ struct PuzzleBankTests {
         #expect(record.puzzleID == first.puzzleID)
         #expect(record.errorMode == .manual)
         #expect(record.mistakeLimit == nil)
-        #expect(record.scoreFormulaVersion == .v1)
+        #expect(record.scoreFormulaVersion == .v2)
     }
 
     @Test func stagingProgressCoalescesBeforeUpdatingContextAndExplicitFlushIsImmediate() async throws {

@@ -6,8 +6,13 @@ import SwiftData
 
 /// 완료 시점 점수 계산 공식의 버전.
 nonisolated enum ScoreFormulaVersion: Int, Equatable, Sendable, CaseIterable {
-    /// `ScoreCalculator`의 현재 공식(6-2단계에서 확정한 기준시간·감점 계수).
+    /// 6-1단계 로그 감쇠형 공식(`기본점수 / max(1 + log₂(t/기준시간), 1) × 0.9^오답수`).
+    /// 기준시간 이하가 전부 만점으로 뭉치는 D9 변별력 문제가 있었다. 현재 생성 경로는 쓰지 않고,
+    /// 과거 개발 기록 구분을 위해 유지한다.
     case v1 = 1
+    /// 로그시간 로지스틱 × 지수 오답패널티(`ScoreCalculator` 현재 공식). par에서 base,
+    /// 평탄 구간 없음, 상·하한 점근선. 신규 완료 기록이 쓰는 공식이다.
+    case v2 = 2
 }
 
 nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
@@ -47,7 +52,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         self.score = score
         errorMode = state.errorMode
         mistakeLimit = state.mistakeLimit
-        scoreFormulaVersion = .v1
+        scoreFormulaVersion = .v2
     }
 
     init(
@@ -56,7 +61,7 @@ nonisolated struct CompletedGameRecord: Equatable, Sendable, Identifiable {
         userID: String?, score: Int,
         errorMode: GameErrorMode = .immediate,
         mistakeLimit: Int? = nil,
-        scoreFormulaVersion: ScoreFormulaVersion = .v1
+        scoreFormulaVersion: ScoreFormulaVersion = .v2
     ) {
         self.id = id
         self.puzzleID = puzzleID
