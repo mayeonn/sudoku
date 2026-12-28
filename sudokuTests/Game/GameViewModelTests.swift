@@ -773,7 +773,7 @@ struct GameViewModelTests {
         #expect(repo.recordedStates.count == 1)
     }
 
-    @Test func restoredStateNormalizesCurrentErrorSettings() {
+    @Test func restoredStatePreservesFrozenErrorSettings() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
@@ -787,8 +787,9 @@ struct GameViewModelTests {
             errorLimitEnabled: false
         )
 
-        #expect(model.state?.errorIndices.isEmpty == true)
-        #expect(model.state?.mistakeLimit == nil)
+        #expect(model.state?.errorMode == .immediate)
+        #expect(model.state?.errorIndices == [2])
+        #expect(model.state?.mistakeLimit == 3)
     }
 
     @Test func restoredStateRecalculatesImmediateErrors() {
@@ -806,10 +807,10 @@ struct GameViewModelTests {
         )
 
         #expect(model.state?.errorIndices == [2])
-        #expect(model.state?.mistakeLimit == 3)
+        #expect(model.state?.mistakeLimit == nil)
     }
 
-    @Test func restoredStateAtEnabledMistakeLimitBecomesFailedAndDeletesProgress() {
+    @Test func restoredStateWithDisabledMistakeLimitStaysUnlimited() {
         let repo = FakeGameProgressRepository()
         var state = Self.state(emptyIndices: [2])
         state.values[2] = 4
@@ -825,10 +826,11 @@ struct GameViewModelTests {
         )
         model.startIfNeeded()
 
-        #expect(model.state?.mistakeCount == 3)
-        #expect(model.state?.isFailed == true)
+        #expect(model.state?.mistakeCount == 4)
+        #expect(model.state?.mistakeLimit == nil)
+        #expect(model.state?.isFailed == false)
         #expect(model.state?.errorIndices == [2])
-        #expect(repo.deletedPuzzleIDs == ["fixture"])
+        #expect(repo.deletedPuzzleIDs.isEmpty)
     }
 
     @Test func modeChangesAreSaved() {
@@ -899,7 +901,7 @@ struct GameViewModelTests {
         #expect(stateAfterRetry.hasRecordedCompletion == true)
         #expect(repo.recordedScores == [ScoreCalculator.score(for: restoredState)])
         #expect(repo.recordedScores[0] > 0)
-        #expect(repo.deletedPuzzleIDs == [restoredState.puzzleID])
+        #expect(repo.deletedPuzzleIDs == [restoredState.attemptID])
     }
 
     @Test func restoredCompletedProgressRetriesRecordThenDeletes() {
@@ -976,7 +978,7 @@ struct GameViewModelTests {
         finalizer.execute(state: checkpoint, userID: "user")
 
         #expect(repo.recordedStates.count == 1)
-        #expect(repo.deletedPuzzleIDs == [state.puzzleID])
+        #expect(repo.deletedPuzzleIDs == [state.attemptID])
     }
 
     @Test func failedGameDeleteFailureRemainsRetryableWithoutCompletionRecord() throws {
@@ -995,7 +997,7 @@ struct GameViewModelTests {
         finalizer.execute(state: checkpoint, userID: "user")
 
         #expect(repo.recordedStates.isEmpty)
-        #expect(repo.deletedPuzzleIDs == [state.puzzleID])
+        #expect(repo.deletedPuzzleIDs == [state.attemptID])
     }
 
     @Test func terminalCheckpointFailurePreventsRecordAndDelete() {
@@ -1042,7 +1044,11 @@ struct GameViewModelTests {
             progressRepository: repo, recordRepository: repo,
             puzzleFactory: { difficulty in
                 factoryStarted.signal()
-                releaseFactory.wait()
+                // MainActor 문맥을 상속하는 일반 Task에서 직접 await하므로(6-3b), 여기서
+                // 동기 블로킹 wait()를 쓰면 MainActor 자체가 멈춰 아래 cancelGenerationAndSave()와
+                // releaseFactory.signal() 호출도 실행되지 못하고 교착한다. 비차단 waitAsync()로
+                // MainActor를 점유하지 않고 신호를 기다린다.
+                try await releaseFactory.waitAsync()
                 return GeneratedPuzzle(
                     puzzle: Board(cells: factoryPuzzleBoard),
                     solution: Board(cells: factorySolutionBoard),
@@ -1101,9 +1107,9 @@ struct GameViewModelTests {
         snapshot.hintsUsed = -1
         #expect(snapshot.restoreState() == nil)
 
-        // 현재 포맷 버전은 4다. 알 수 없는 상위 버전은 거부한다.
+        // 현재 포맷 버전은 5다. 알 수 없는 상위 버전은 거부한다.
         snapshot = GameStateSnapshot(state: Self.state(emptyIndices: [2]))
-        snapshot.version = 5
+        snapshot.version = 6
         #expect(snapshot.restoreState() == nil)
 
         // 정규화를 거치지 않은 v2 인메모리 값도 거부한다. `restorableVersions = [4]`가
@@ -1134,25 +1140,34 @@ struct GameViewModelTests {
             from: try JSONSerialization.data(withJSONObject: payload)
         )
 
-        #expect(decoded.version == 4)
-        let restored = try #require(decoded.restoreState())
+        #expect(decoded.version == 5)
+        #expect(decoded.errorModeRaw == nil)
+        let restored = try #require(
+            GameStateSnapshot.restoreState(
+                from: try JSONSerialization.data(withJSONObject: payload),
+                legacyUpdatedAt: .distantPast,
+                legacyErrorMode: .immediate
+            )
+        )
         // 강조는 실리지 않는다. 범위 밖 값 때문에 진행이 버려지지도 않는다.
         #expect(restored.hintHighlight.isEmpty)
+        #expect(restored.attemptID == "puzzle-fixture")
         #expect(restored.puzzleID == decoded.puzzleID)
+        #expect(restored.puzzleID != restored.attemptID)
         #expect(restored.values[2] == nil)
     }
 
     /// 새로 기록하는 payload에는 제거된 키가 없다(합성 encode가 되살리지 않는다).
-    @Test func snapshotEncodesVersion4WithoutHintHighlightKey() throws {
+    @Test func snapshotEncodesVersion5WithoutHintHighlightKey() throws {
         let encoded = try JSONEncoder().encode(GameStateSnapshot(state: Self.state(emptyIndices: [2])))
         let payload = try #require(
             try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         )
-        #expect(payload["version"] as? Int == 4)
+        #expect(payload["version"] as? Int == 5)
         #expect(payload["hintTargetIndices"] == nil)
         // 왕복이 성립한다.
         let decoded = try JSONDecoder().decode(GameStateSnapshot.self, from: encoded)
-        #expect(decoded.version == 4)
+        #expect(decoded.version == 5)
         #expect(decoded.restoreState() != nil)
     }
 
@@ -1175,12 +1190,18 @@ struct GameViewModelTests {
         )
         // v1은 1 → 2 → 3으로 **두 홉을 이어** 적용된다. 이 단정이 그 연쇄를 값으로 확인하는
         // 유일한 지점이다(각 홉을 따로 검증할 관측 지점이 없다).
-        #expect(migrated.version == 4)
+        #expect(migrated.version == 5)
         #expect(migrated.hintsUsed == 0)
         // 잔여값은 현재 지급량에서 파생되므로 `freeHintAllowance` 기준으로 단정한다.
         // v1 해석에 쓰이는 지급량(legacyV1FreeHintAllowance = 1)은 동결 상수이고
         // 위 hintsUsed 단정이 그 마이그레이션을 직접 고정한다.
-        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance)
+        #expect(
+            try GameStateSnapshot.restoreState(
+                from: JSONSerialization.data(withJSONObject: payload),
+                legacyUpdatedAt: .distantPast,
+                legacyErrorMode: .immediate
+            )?.remainingFreeHints == GameState.freeHintAllowance
+        )
 
         // 남은 0개 = 이미 1개 씀
         payload["hintCount"] = 0
@@ -1188,9 +1209,15 @@ struct GameViewModelTests {
             GameStateSnapshot.self,
             from: try JSONSerialization.data(withJSONObject: payload)
         )
-        #expect(migrated.version == 4)
+        #expect(migrated.version == 5)
         #expect(migrated.hintsUsed == 1)
-        #expect(migrated.restoreState()?.remainingFreeHints == GameState.freeHintAllowance - 1)
+        #expect(
+            try GameStateSnapshot.restoreState(
+                from: JSONSerialization.data(withJSONObject: payload),
+                legacyUpdatedAt: .distantPast,
+                legacyErrorMode: .immediate
+            )?.remainingFreeHints == GameState.freeHintAllowance - 1
+        )
     }
 
     @Test func snapshotPreservesUnknownFutureVersionSoItIsRejected() throws {
@@ -1199,7 +1226,7 @@ struct GameViewModelTests {
         var payload = try #require(
             try JSONSerialization.jsonObject(with: baseline) as? [String: Any]
         )
-        payload["version"] = 5
+        payload["version"] = 6
 
         let decoded = try JSONDecoder().decode(
             GameStateSnapshot.self,
@@ -1207,7 +1234,7 @@ struct GameViewModelTests {
         )
 
         // 상위 버전을 현재 버전으로 덮어쓰면 알 수 없는 포맷을 잘못 수용하게 된다.
-        #expect(decoded.version == 5)
+        #expect(decoded.version == 6)
         #expect(decoded.restoreState() == nil)
     }
 
@@ -1257,11 +1284,17 @@ struct GameViewModelTests {
 
         payload["version"] = 3
         let legacyData = try JSONSerialization.data(withJSONObject: payload)
-        #expect(try GameStateSnapshot.restoreState(from: legacyData, legacyUpdatedAt: fallback)?.completedAt == fallback)
+        #expect(
+            try GameStateSnapshot.restoreState(
+                from: legacyData, legacyUpdatedAt: fallback, legacyErrorMode: .immediate
+            )?.completedAt == fallback)
 
         payload["version"] = 4
         let malformedV4 = try JSONSerialization.data(withJSONObject: payload)
-        #expect(try GameStateSnapshot.restoreState(from: malformedV4, legacyUpdatedAt: fallback) == nil)
+        #expect(
+            try GameStateSnapshot.restoreState(
+                from: malformedV4, legacyUpdatedAt: fallback, legacyErrorMode: .immediate
+            ) == nil)
     }
 
     @Test func activeLegacySnapshotUsesActualCompletionClockInsteadOfUpdatedAt() throws {
@@ -1274,7 +1307,8 @@ struct GameViewModelTests {
         let restored = try #require(
             try GameStateSnapshot.restoreState(
                 from: JSONSerialization.data(withJSONObject: payload),
-                legacyUpdatedAt: updatedAt
+                legacyUpdatedAt: updatedAt,
+                legacyErrorMode: .immediate
             )
         )
         let repo = FakeGameProgressRepository()
@@ -1317,7 +1351,7 @@ struct GameViewModelTests {
 
         let records = try container.mainContext.fetch(FetchDescriptor<GameRecord>())
         #expect(records.count == 1)
-        #expect(records.first?.id == "user:fixture")
+        #expect(records.first?.id == "fixture")
     }
 
     @Test func latestProgressSkipsCleanupRowsAndReturnsOlderValidProgress() throws {
@@ -1327,6 +1361,7 @@ struct GameViewModelTests {
         let encoder = JSONEncoder()
 
         var validState = Self.state(emptyIndices: [2])
+        validState.attemptID = "attempt-valid"
         validState.puzzleID = "valid"
         let validProgress = PuzzleProgress(
             state: validState,
@@ -1335,6 +1370,7 @@ struct GameViewModelTests {
         validProgress.updatedAt = Date(timeIntervalSince1970: 100)
 
         var failedState = Self.state(emptyIndices: [2])
+        failedState.attemptID = "attempt-failed"
         failedState.puzzleID = "failed"
         failedState.isFailed = true
         let failedProgress = PuzzleProgress(
@@ -1344,6 +1380,7 @@ struct GameViewModelTests {
         failedProgress.updatedAt = Date(timeIntervalSince1970: 200)
 
         var completedState = Self.state(emptyIndices: [2])
+        completedState.attemptID = "attempt-completed"
         completedState.puzzleID = "completed"
         completedState.values[2] = completedState.solutionBoard[2]
         completedState.markCompleted(at: Date(timeIntervalSince1970: 150))
@@ -1354,6 +1391,7 @@ struct GameViewModelTests {
         completedProgress.updatedAt = Date(timeIntervalSince1970: 250)
 
         var corruptState = Self.state(emptyIndices: [2])
+        corruptState.attemptID = "attempt-corrupt"
         corruptState.puzzleID = "corrupt"
         let corruptProgress = PuzzleProgress(state: corruptState, snapshotData: Data([0]))
         corruptProgress.updatedAt = Date(timeIntervalSince1970: 300)
@@ -1364,7 +1402,7 @@ struct GameViewModelTests {
         container.mainContext.insert(corruptProgress)
         try container.mainContext.save()
 
-        let restored = try repository.loadProgresses()
+        let restored = try repository.loadProgresses(legacyErrorMode: .immediate)
         let remaining = try container.mainContext.fetch(FetchDescriptor<PuzzleProgress>())
 
         #expect(restored.active?.puzzleID == "valid")
@@ -1376,7 +1414,8 @@ struct GameViewModelTests {
         let solution = solvedValues()
         let puzzle = solution.enumerated().map { emptyIndices.contains($0.offset) ? nil : Optional($0.element) }
         return GameState(
-            puzzleID: "fixture",
+            attemptID: "fixture",
+            puzzleID: "puzzle-fixture",
             requestedDifficulty: .easy,
             difficulty: .easy,
             puzzleBoard: puzzle,
@@ -1411,7 +1450,7 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
     var recordCompletionError: Error?
     var deleteProgressError: Error?
 
-    func loadProgresses() throws -> RestoredGameProgresses {
+    func loadProgresses(legacyErrorMode: GameErrorMode) throws -> RestoredGameProgresses {
         RestoredGameProgresses(
             active: savedStates.last(where: { !$0.isCompleted && !$0.isFailed }),
             terminal: savedStates.filter { $0.isCompleted || $0.isFailed }
@@ -1429,11 +1468,11 @@ private final class FakeGameProgressRepository: GameProgressRepository, GameReco
         savedStates.append(state)
     }
 
-    func deleteProgress(puzzleID: String) throws {
+    func deleteProgress(attemptID: String) throws {
         if let deleteProgressError {
             throw deleteProgressError
         }
-        deletedPuzzleIDs.append(puzzleID)
+        deletedPuzzleIDs.append(attemptID)
     }
 
     func save(_ record: CompletedGameRecord) throws {

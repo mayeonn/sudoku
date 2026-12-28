@@ -228,4 +228,106 @@ nonisolated struct SudokuTransformation: Sendable, Equatable {
         }
         return Board(cells: newCells)
     }
+
+    // MARK: - Canonicalizer 지원 (6-3b)
+
+    /// [0,1,2]의 6가지 순열. bandRowOrders·stackColumnOrders·bandOrder·stackOrder가 모두
+    /// 이 값 공간에서 뽑히므로, 좌표 변환 전체 열거는 이 6개를 공유해 재사용한다.
+    nonisolated static let permutationsOf3: [[Int]] = [
+        [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+    ]
+
+    /// 밴드/스택 순서와 각 내부 행/열 순서를 합친 1,296개의 9칸 source-index map.
+    /// canonicalizer가 3,359,232개의 `Board`와 변환 계획을 매번 물질화하지 않고 같은 값 공간을
+    /// 순회하도록 제공하는 index-map 표현이다. 각 배열은 destination index → source index다.
+    nonisolated static let structuralLineOrders: [[Int]] = {
+        var result: [[Int]] = []
+        result.reserveCapacity(1_296)
+        let permutations = permutationsOf3
+        for outerOrder in permutations {
+            for first in permutations {
+                for second in permutations {
+                    for third in permutations {
+                        let innerOrders = [first, second, third]
+                        var order: [Int] = []
+                        order.reserveCapacity(9)
+                        for sourceOuter in outerOrder {
+                            order.append(contentsOf: innerOrders[sourceOuter].map { sourceOuter * 3 + $0 })
+                        }
+                        result.append(order)
+                    }
+                }
+            }
+        }
+        return result
+    }()
+
+    /// digitMapping을 항등으로 고정한 **좌표 변환만의** 완전 열거.
+    ///
+    /// canonicalizer는 숫자 재라벨을 별도로(첫 등장 순서 정규화로) 처리하므로 여기서
+    /// digitMapping까지 열거하면 API 이름(coordinate)과 실제 동작이 어긋난다 — 그래서
+    /// `allTransformations`가 아니라 `coordinateTransformations`로 명명한다.
+    ///
+    /// 좌표 변환의 크기: bandRowOrders(6³) × stackColumnOrders(6³) × bandOrder(6) ×
+    /// stackOrder(6) × transpose(2) = 216 × 216 × 6 × 6 × 2 = 3,359,232.
+    ///
+    /// `random(rng:)`/`legacy(rng:)`와 동일한 값 공간(`permutationsOf3`, `transpose: Bool`)을
+    /// 재사용하며 새 순열 로직을 추가하지 않는다. Board·배열을 미리 물질화하지 않고
+    /// 필요한 계획만 그때그때 만드는 지연 시퀀스다(6-3b 합의: 의미를 바꾸지 않는 순회 최적화).
+    nonisolated static func coordinateTransformations() -> AnySequence<SudokuTransformation> {
+        AnySequence { () -> AnyIterator<SudokuTransformation> in
+            var iterator = CoordinateTransformationIterator()
+            return AnyIterator { iterator.next() }
+        }
+    }
+}
+
+/// `SudokuTransformation.coordinateTransformations()`가 쓰는 6중 카운터.
+/// bandRowOrders 3자리 · stackColumnOrders 3자리(각 0..<6) · bandOrder(0..<6) ·
+/// stackOrder(0..<6) · transpose(0..<2)를 사전식 순서로 증가시킨다.
+/// digitMapping은 항상 항등이다.
+nonisolated private struct CoordinateTransformationIterator: IteratorProtocol {
+    // 자리 순서(가장 느리게 증가 → 가장 빠르게 증가):
+    // bandRow0, bandRow1, bandRow2, stackCol0, stackCol1, stackCol2, bandOrder, stackOrder, transpose
+    private var digits: [Int] = Array(repeating: 0, count: 9)
+    private var exhausted = false
+    private let radices: [Int] = [6, 6, 6, 6, 6, 6, 6, 6, 2]
+    private let identityDigits = Array(1...9)
+
+    mutating func next() -> SudokuTransformation? {
+        guard !exhausted else { return nil }
+        let permutations = SudokuTransformation.permutationsOf3
+
+        let bandRowOrders = [permutations[digits[0]], permutations[digits[1]], permutations[digits[2]]]
+        let stackColumnOrders = [permutations[digits[3]], permutations[digits[4]], permutations[digits[5]]]
+        let bandOrder = permutations[digits[6]]
+        let stackOrder = permutations[digits[7]]
+        let transpose = digits[8] == 1
+
+        let result = SudokuTransformation(
+            digitMapping: identityDigits,
+            bandRowOrders: bandRowOrders,
+            stackColumnOrders: stackColumnOrders,
+            bandOrder: bandOrder,
+            stackOrder: stackOrder,
+            transpose: transpose
+        )
+
+        advance()
+        return result
+    }
+
+    /// 가장 빠르게 증가하는 자리(transpose, index 8)부터 캐리를 전파한다.
+    private mutating func advance() {
+        var position = digits.count - 1
+        while position >= 0 {
+            digits[position] += 1
+            if digits[position] < radices[position] {
+                return
+            }
+            digits[position] = 0
+            position -= 1
+        }
+        exhausted = true
+    }
 }

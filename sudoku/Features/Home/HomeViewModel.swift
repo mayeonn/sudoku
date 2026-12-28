@@ -24,15 +24,18 @@ final class HomeViewModel {
     @ObservationIgnored private var progressRepository: (any GameProgressRepository)?
     @ObservationIgnored private var recordRepository: (any GameRecordRepository)?
     @ObservationIgnored private var userID: String?
+    @ObservationIgnored private var legacyErrorMode: GameErrorMode = .immediate
 
     func start(
         progressRepository: any GameProgressRepository,
         recordRepository: any GameRecordRepository,
-        userID: String?
+        userID: String?,
+        legacyErrorMode: GameErrorMode
     ) {
         self.progressRepository = progressRepository
         self.recordRepository = recordRepository
         self.userID = userID
+        self.legacyErrorMode = legacyErrorMode
         refresh()
     }
 
@@ -40,7 +43,7 @@ final class HomeViewModel {
         guard let progressRepository, let recordRepository else { return }
 
         do {
-            let restored = try progressRepository.loadProgresses()
+            let restored = try progressRepository.loadProgresses(legacyErrorMode: legacyErrorMode)
             let finalizer = FinalizeTerminalGameUseCase(
                 progressRepository: progressRepository,
                 recordRepository: recordRepository
@@ -48,7 +51,7 @@ final class HomeViewModel {
             for state in restored.terminal {
                 finalizer.execute(state: state, userID: userID)
             }
-            restorableProgress = try progressRepository.loadProgresses().active
+            restorableProgress = try progressRepository.loadProgresses(legacyErrorMode: legacyErrorMode).active
             progressLoadErrorMessage = nil
         } catch {
             // A transient read failure must not erase a previously verified Continue target.

@@ -636,13 +636,13 @@ private final class FakeHintRepository: GameProgressRepository, GameRecordReposi
     var deletedPuzzleIDs: [String] = []
     var recordedStates: [CompletedGameRecord] = []
 
-    func loadProgresses() throws -> RestoredGameProgresses {
+    func loadProgresses(legacyErrorMode: GameErrorMode) throws -> RestoredGameProgresses {
         RestoredGameProgresses(active: savedStates.last, terminal: [])
     }
 
     func saveProgress(_ state: GameState) throws { savedStates.append(state) }
 
-    func deleteProgress(puzzleID: String) throws { deletedPuzzleIDs.append(puzzleID) }
+    func deleteProgress(attemptID: String) throws { deletedPuzzleIDs.append(attemptID) }
 
     func save(_ record: CompletedGameRecord) throws { recordedStates.append(record) }
 

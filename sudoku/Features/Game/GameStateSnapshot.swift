@@ -15,8 +15,16 @@
 //   v2 → v3 환산은 데이터 변환이 없다. 남아 있는 키를 읽지 않으면 그게 전부다
 //   (`KeyedDecodingContainer`는 대응 프로퍼티가 없는 키를 무시한다).
 // - 4: 완료 시각 `completedAt`을 추가했다. v1~v3 완료 행만 저장 행의 updatedAt을 fallback으로 쓴다.
+// - 5(6-3b): `attemptID` · `skeletonID` · `errorModeRaw`를 추가했다.
+//   `attemptID`는 v1~v4의 `puzzleID`(당시 판 단위였다)를 그대로 승계하고, 새 `puzzleID`는
+//   저장된 puzzleBoard의 안정 해시로 다시 계산한다. `skeletonID`는 legacy 판이 뱅크 기원이
+//   아니므로 nil이다. `errorModeRaw`는 스냅샷 자체가 알 수 없는
+//   외부 설정값이므로 `init(from:)` 안에서 채울 수 없다 — legacy 행은 일단 `nil`로 디코딩되고
+//   `GameProgressRepository.loadProgresses()`가 load 트랜잭션에서 현재 설정을 1회 주입한 뒤
+//   즉시 v5로 재저장한다(아래 `decodeVersion` 참고). v5 정식 데이터의 `errorModeRaw`가
+//   누락되거나 알 수 없는 값이면 legacy 보정 없이 구조 오류로 거부한다(9-3절 합의).
 //
-// 버전을 올리고 `restorableVersions = [4]`로 좁히는 것이 맞는 이유:
+// 버전을 올리고 `restorableVersions = [5]`로 좁히는 것이 맞는 이유:
 // 이 집합의 의미는 "**정규화 후** 도달 가능한 버전"이다. v1 payload는 지금도 복원되지만
 // `1 ∉ restorableVersions`다 — 정규화가 버전을 옮겨 놓기 때문이다. 2 → 3 홉을 넣으면
 // 디코딩 후 `version == 2`가 도달 불가능해지므로 `2`를 남기면 죽은 항목이 된다.
@@ -38,17 +46,10 @@ import Foundation
 
 struct GameStateSnapshot: Codable, Equatable {
     /// 새로 기록하는 저장 포맷 버전.
-    static let currentVersion = 4
+    static let currentVersion = 5
 
-    /// `restoreState()`가 수용하는 버전 집합.
-    ///
-    /// `currentVersion`에 묶지 않는 이유: 상수를 올리는 것만으로 디스크에 남아 있는 정상
-    /// 하위 버전 데이터가 조용히 거부되면, 그 거부가 `GameProgressRepository.latestProgress()`
-    /// 경로에서 진행 중 퍼즐 행 삭제로 이어진다(알려진 이슈, 5단계 범위 밖).
-    /// 그래서 버전을 올릴 때는 `init(from:)`에 환산 한 홉을 함께 넣고 **정규화 후 도달 가능한
-    /// 버전만** 이 집합에 둔다. v2 payload는 아래 2 → 3 환산을 통과하므로 `3`으로 수용된다.
-    /// 정규화를 거치지 않은 `version == 2` 인메모리 값은 의도적으로 거부한다.
-    private static let restorableVersions: Set<Int> = [4]
+    /// `restoreState()`가 수용하는 버전 집합. 의미는 "정규화 후 도달 가능한 버전"이다(위 이력 참고).
+    private static let restorableVersions: Set<Int> = [5]
 
     /// v1이 `hintCount`에 저장한 "남은 무료 힌트 수"의 당시 지급량.
     ///
@@ -58,16 +59,15 @@ struct GameStateSnapshot: Codable, Equatable {
     private static let legacyV1FreeHintAllowance = 1
 
     /// v1 정규화가 **도달하는** 버전. 역시 동결한다.
-    ///
-    /// `currentVersion`을 쓰지 않는 이유: 상수를 3으로 올리는 순간 v1 payload가 v2 → v3
-    /// 정규화를 건너뛴 채 version 3으로 스탬프되고, `restorableVersions`가 그것을 정상
-    /// v3로 수용해 버린다(v3에서 추가된 필드는 기본값도 없이 통과한다).
-    /// **마이그레이션은 버전당 한 홉씩 추가한다.** v3를 도입하면 v1 → 2 환산을 그대로 두고
-    /// 그 뒤에 2 → 3 환산을 이어 적용한다.
+    /// **마이그레이션은 버전당 한 홉씩 추가한다.**
     private static let legacyV1MigrationTargetVersion = 2
 
     var version: Int
+    /// v5부터의 판 identity. v1~v4에서 당시 `puzzleID`(판 단위)를 승계한다.
+    var attemptID: String
     var puzzleID: String
+    /// 뱅크 기원 판의 canonical 골격 id. legacy 승계 판은 nil이다.
+    var skeletonID: String?
     var requestedDifficultyRaw: Int
     var difficultyRaw: Int
     var puzzleBoard: [Int?]
@@ -82,6 +82,9 @@ struct GameStateSnapshot: Codable, Equatable {
     var errorIndices: [Int]
     var mistakeCount: Int
     var mistakeLimit: Int?
+    /// v5부터의 동결된 오답 처리 정책. legacy 승계 행은 디코딩 시점에는 nil이고
+    /// `GameProgressRepository.loadProgresses()`가 load 트랜잭션에서 1회 주입한다.
+    var errorModeRaw: String?
     var elapsedSeconds: Int
     var hintsUsed: Int
     var requiresGuessing: Bool
@@ -92,7 +95,9 @@ struct GameStateSnapshot: Codable, Equatable {
 
     init(state: GameState) {
         version = Self.currentVersion
+        attemptID = state.attemptID
         puzzleID = state.puzzleID
+        skeletonID = state.skeletonID
         requestedDifficultyRaw = state.requestedDifficulty.rawValue
         difficultyRaw = state.difficulty.rawValue
         puzzleBoard = state.puzzleBoard
@@ -108,6 +113,7 @@ struct GameStateSnapshot: Codable, Equatable {
         errorIndices = state.errorIndices.sorted()
         mistakeCount = state.mistakeCount
         mistakeLimit = state.mistakeLimit
+        errorModeRaw = state.errorMode.rawValue
         elapsedSeconds = state.elapsedSeconds
         hintsUsed = state.hintsUsed
         requiresGuessing = state.requiresGuessing
@@ -120,14 +126,16 @@ struct GameStateSnapshot: Codable, Equatable {
     /// 저장된 데이터를 디코딩한다. v1은 이 지점에서 v2로 정규화한다.
     ///
     /// 단순 키 rename(hintCount → hintsUsed)을 하지 않는 이유: v1 payload에는 `hintsUsed`
-    /// 키가 없으므로 `decode`가 throw하고, `latestProgress()`가 그 실패를 진행 행 삭제로
-    /// 처리해 플레이어의 진행 중 퍼즐이 사라진다. 그래서 디코딩 단계에서 정규화한다.
+    /// 키가 없으므로 `decode`가 throw하고, 호출자가 그 실패를 진행 행 삭제로 처리해
+    /// 플레이어의 진행 중 퍼즐이 사라진다. 그래서 디코딩 단계에서 정규화한다.
     ///
-    /// 미래 버전(5 이상)은 정규화하지 않고 그대로 보존한다. 그래야
+    /// 미래 버전(6 이상)은 정규화하지 않고 그대로 보존한다. 그래야
     /// restoreState()의 버전 검사가 알 수 없는 포맷을 거부할 수 있다.
-    /// (버전 값을 무조건 현재 버전으로 덮으면 상위 버전 데이터를 잘못 수용하게 된다.)
     ///
-    /// 환산은 **버전당 한 홉**이다. v1 payload는 1 → 2 → 3 → 4로 이어 적용된다.
+    /// 환산은 **버전당 한 홉**이다. v1 payload는 1 → 2 → 3 → 4 → 5로 이어 적용된다.
+    /// v4 → v5 홉은 `attemptID = 기존 puzzleID`, `puzzleID = puzzleBoard 안정 해시`,
+    /// `skeletonID = nil`, `errorModeRaw = nil`로 옮긴다. `errorModeRaw` 주입은 이
+    /// 이니셜라이저의 책임이 아니다(외부 설정 의존).
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let storedVersion = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
@@ -143,17 +151,12 @@ struct GameStateSnapshot: Codable, Equatable {
             version = Self.legacyV1MigrationTargetVersion
         } else {
             // 관대하게 읽는다(누락 = 미사용). 합성 encode가 항상 이 키를 쓰므로 정상 경로에서는
-            // 항상 존재한다. 잘리거나 손상된 payload를 `decode`로 **거부하면**
-            // `latestProgress()`가 그 실패를 진행 중 퍼즐 행 삭제로 처리한다.
-            // 필드 하나가 없어 "힌트 미사용"으로 복원되는 손해(무료 힌트 1개 환불)가
-            // 판 전체를 잃는 손해보다 작다. 엄격 검증으로 "강화"하지 않는다.
+            // 항상 존재한다.
             hintsUsed = try container.decodeIfPresent(Int.self, forKey: .hintsUsed) ?? 0
             version = storedVersion
         }
 
         // v2 → v3: `hintTargetIndices` 키 제거뿐이고 데이터 변환이 없다.
-        // 그 키는 위에서 읽지 않으므로(대응 프로퍼티가 없다) 남아 있어도 무시된다.
-        // v1은 위에서 2로 옮겨졌으므로 이 한 줄이 곧바로 이어 적용된다(버전당 한 홉).
         if version == 2 { version = 3 }
         if version == 3 { version = 4 }
 
@@ -178,19 +181,32 @@ struct GameStateSnapshot: Codable, Equatable {
         isFailed = try container.decode(Bool.self, forKey: .isFailed)
         completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
         hasRecordedCompletion = try container.decode(Bool.self, forKey: .hasRecordedCompletion)
+
+        if version == 4 {
+            // v4 → v5 한 홉: attemptID는 당시 puzzleID를 그대로 승계, skeletonID는 nil,
+            // puzzleID는 저장된 실제 퍼즐 보드의 안정 해시로 재계산한다. errorModeRaw는 여기서
+            // 주입할 수 없으므로 nil로 둔다(호출자 책임, 위 문서 참조).
+            attemptID = puzzleID
+            let board = Board(cells: puzzleBoard.map { Cell(value: $0, isGiven: $0 != nil) })
+            puzzleID = BoardIdentity.sha256Hex(of: board)
+            skeletonID = nil
+            errorModeRaw = nil
+            version = 5
+        } else {
+            attemptID = try container.decode(String.self, forKey: .attemptID)
+            skeletonID = try container.decodeIfPresent(String.self, forKey: .skeletonID)
+            errorModeRaw = try container.decodeIfPresent(String.self, forKey: .errorModeRaw)
+        }
     }
 
-    /// v4 저장 프로퍼티와 정확히 1:1로 대응하는 키.
+    /// v5 저장 프로퍼티와 정확히 1:1로 대응하는 키.
     /// case를 추가·삭제할 때는 저장 프로퍼티도 함께 바꿔야 한다(그렇지 않으면 encode 합성이 깨진다).
     /// legacy 전용 키는 절대 여기에 넣지 않는다 — `LegacyCodingKeys`를 쓴다.
-    ///
-    /// `hintTargetIndices`가 없다(v3에서 제거). v2 payload에 남아 있는 그 키는
-    /// 대응 case가 없으므로 디코딩에서 조용히 무시된다.
     private enum CodingKeys: String, CodingKey {
-        case version, puzzleID, requestedDifficultyRaw, difficultyRaw
+        case version, attemptID, puzzleID, skeletonID, requestedDifficultyRaw, difficultyRaw
         case puzzleBoard, solutionBoard, values, isGiven, pencilMarks
         case selectedIndices, highlightedNumber, fixedNumber, inputModeRaw
-        case errorIndices, mistakeCount, mistakeLimit
+        case errorIndices, mistakeCount, mistakeLimit, errorModeRaw
         case elapsedSeconds, hintsUsed, requiresGuessing
         case isCompleted, isFailed, completedAt, hasRecordedCompletion
     }
@@ -201,14 +217,33 @@ struct GameStateSnapshot: Codable, Equatable {
         case hintCount
     }
 
-    static func restoreState(from data: Data, legacyUpdatedAt: Date) throws -> GameState? {
+    /// 저장된 원본 버전과 복원된 상태를 함께 반환한다.
+    /// `GameProgressRepository.loadProgresses()`가 이 원본 버전으로 "legacy 행이라 v5
+    /// rewrite가 필요한지"를 판정한다(6-3b) — `restoreState()`가 반환한 `GameState`만으로는
+    /// 이미 v5로 정규화된 상태와 원래 v5였던 상태를 구분할 수 없다.
+    ///
+    /// - Parameter legacyErrorMode: v4 이하에서 승계된 행에 주입할 현재 오답 처리 정책.
+    ///   정식 v5 데이터의 `errorModeRaw`는 이 값으로 덮지 않는다 — 이미 동결된 정책이다.
+    static func decodeVersion(
+        from data: Data,
+        legacyUpdatedAt: Date,
+        legacyErrorMode: GameErrorMode
+    ) throws -> (originalVersion: Int, state: GameState?) {
         struct VersionEnvelope: Decodable { let version: Int? }
         let decoder = JSONDecoder()
         let originalVersion = try decoder.decode(VersionEnvelope.self, from: data).version ?? 1
-        let snapshot = try decoder.decode(GameStateSnapshot.self, from: data)
-        return snapshot.restoreState(
+        var snapshot = try decoder.decode(GameStateSnapshot.self, from: data)
+        if originalVersion < Self.currentVersion, snapshot.errorModeRaw == nil {
+            snapshot.errorModeRaw = legacyErrorMode.rawValue
+        }
+        let state = snapshot.restoreState(
             legacyCompletedAt: (1...3).contains(originalVersion) ? legacyUpdatedAt : nil
         )
+        return (originalVersion, state)
+    }
+
+    static func restoreState(from data: Data, legacyUpdatedAt: Date, legacyErrorMode: GameErrorMode) throws -> GameState? {
+        try decodeVersion(from: data, legacyUpdatedAt: legacyUpdatedAt, legacyErrorMode: legacyErrorMode).state
     }
 
     func restoreState(legacyCompletedAt: Date? = nil) -> GameState? {
@@ -217,6 +252,7 @@ struct GameStateSnapshot: Codable, Equatable {
             Self.restorableVersions.contains(version),
             let requested = Difficulty(rawValue: requestedDifficultyRaw),
             let actual = Difficulty(rawValue: difficultyRaw),
+            let errorModeRaw, let errorMode = GameErrorMode(rawValue: errorModeRaw),
             puzzleBoard.count == 81,
             solutionBoard.count == 81,
             values.count == 81,
@@ -250,7 +286,9 @@ struct GameStateSnapshot: Codable, Equatable {
         else { return nil }
 
         return GameState(
+            attemptID: attemptID,
             puzzleID: puzzleID,
+            skeletonID: skeletonID,
             requestedDifficulty: requested,
             difficulty: actual,
             puzzleBoard: puzzleBoard,
@@ -263,12 +301,10 @@ struct GameStateSnapshot: Codable, Equatable {
             fixedMode: fixedNumber.map { .active(number: $0) } ?? .inactive,
             inputMode: inputModeRaw == "pencil" ? .pencil : .normal,
             // hintHighlight는 전달하지 않는다 — 저장 포맷에 없으므로 기본값(.empty)이다.
-            // v2까지 있던 `hintTargetIndices` sanitize(범위 밖 값 필터)도 함께 사라졌다.
-            // 그 보정은 "복원 즉시 버려질 필드가 검증 guard에 걸려 진행 행이 삭제되는" 것을
-            // 막기 위한 것이었고, 필드가 없으면 그 실패 경로 자체가 존재하지 않는다.
             errorIndices: Set(errorIndices),
             mistakeCount: mistakeCount,
             mistakeLimit: mistakeLimit,
+            errorMode: errorMode,
             elapsedSeconds: elapsedSeconds,
             hintsUsed: hintsUsed,
             requiresGuessing: requiresGuessing,

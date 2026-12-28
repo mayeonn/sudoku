@@ -6,7 +6,19 @@
 import Foundation
 
 struct GameState: Equatable {
+    /// 판의 identity. 진행 저장과 완료 기록의 멱등 키. 매 판(재개 포함) 고정이며 새로 만들 때만
+    /// 새 UUID를 받는다. 기존 `PuzzleProgress.id`·`GameRecord.id`가 이미 이 의미로 쓰이고
+    /// 있었으므로(값 재작성 없이 의미만 재해석, 6-3b 합의) 여기 기본값도 새 UUID다.
+    var attemptID: String
+    /// 이번 판에 실제로 나온 변형 보드의 안정 SHA-256(81바이트 표현, `BoardIdentity`).
+    /// 이전에는 이 필드가 `puzzleID`라는 이름으로 진행·기록의 멱등 키를 겸했으나,
+    /// 뱅크 도입 후 같은 골격이 최대 5판에 재사용되므로 그 겸용이 깨진다. 이제 순수하게
+    /// "이 판의 보드가 무엇이었는가"만 의미하고 멱등 키 역할은 attemptID로 옮겼다.
     var puzzleID: String
+    /// 뱅크에서 나온 판이면 canonical 골격의 SHA-256(뱅크 항목 id와 동일). 뱅크 기원이 아닌
+    /// legacy 판이나 foreground 생성 판(현재는 뱅크 전용이라 발생하지 않지만 legacy 복원
+    /// 경로가 있다)은 nil이다.
+    var skeletonID: String?
     var requestedDifficulty: Difficulty
     var difficulty: Difficulty
     var puzzleBoard: [Int?]
@@ -29,6 +41,9 @@ struct GameState: Equatable {
     var errorIndices: Set<Int>
     var mistakeCount: Int
     var mistakeLimit: Int?
+    /// 이 판에 동결된 오답 처리 정책(6-3b). `GameViewModel`이 별도로 소유하던 값을 옮겨왔다 —
+    /// 설정이 바뀌어도 진행 중인 판은 시작 시점 정책을 유지해야 하고, 그 정책은 판의 상태다.
+    var errorMode: GameErrorMode
     var elapsedSeconds: Int
     /// 이 판에서 실제로 소모한 힌트 수(0에서 시작하는 누적값).
     /// "남은 개수"를 저장하지 않는 이유: 무료 지급량이 바뀌거나 9단계에서 광고 보상 힌트가
@@ -41,7 +56,9 @@ struct GameState: Equatable {
     var hasRecordedCompletion: Bool
 
     init(
+        attemptID: String = UUID().uuidString,
         puzzleID: String = UUID().uuidString,
+        skeletonID: String? = nil,
         requestedDifficulty: Difficulty,
         difficulty: Difficulty,
         puzzleBoard: [Int?],
@@ -57,6 +74,7 @@ struct GameState: Equatable {
         errorIndices: Set<Int> = [],
         mistakeCount: Int = 0,
         mistakeLimit: Int? = 3,
+        errorMode: GameErrorMode = .immediate,
         elapsedSeconds: Int = 0,
         hintsUsed: Int = 0,
         requiresGuessing: Bool,
@@ -68,7 +86,9 @@ struct GameState: Equatable {
         precondition(puzzleBoard.count == 81)
         precondition(solutionBoard.count == 81)
         precondition(pencilMarks.count == 81)
+        self.attemptID = attemptID
         self.puzzleID = puzzleID
+        self.skeletonID = skeletonID
         self.requestedDifficulty = requestedDifficulty
         self.difficulty = difficulty
         self.puzzleBoard = puzzleBoard
@@ -84,6 +104,7 @@ struct GameState: Equatable {
         self.errorIndices = errorIndices
         self.mistakeCount = mistakeCount
         self.mistakeLimit = mistakeLimit
+        self.errorMode = errorMode
         self.elapsedSeconds = elapsedSeconds
         self.hintsUsed = hintsUsed
         self.requiresGuessing = requiresGuessing
@@ -122,13 +143,24 @@ extension GameState {
 }
 
 extension GameState {
-    init(generatedPuzzle: GeneratedPuzzle, requestedDifficulty: Difficulty, mistakeLimit: Int?) {
+    /// 뱅크에서 서브된 판을 만든다. `puzzleID`는 실제 변형 보드의 안정 해시,
+    /// `skeletonID`는 `generatedPuzzle.skeletonID`(뱅크 항목·canonical 골격 id)를 그대로 옮긴다.
+    init(
+        generatedPuzzle: GeneratedPuzzle,
+        requestedDifficulty: Difficulty,
+        mistakeLimit: Int?,
+        errorMode: GameErrorMode
+    ) {
+        let puzzleBoard = Board(cells: generatedPuzzle.puzzle.cells)
         self.init(
+            puzzleID: BoardIdentity.sha256Hex(of: puzzleBoard),
+            skeletonID: generatedPuzzle.skeletonID,
             requestedDifficulty: requestedDifficulty,
             difficulty: generatedPuzzle.difficulty,
             puzzleBoard: generatedPuzzle.puzzle.cells.map(\.value),
             solutionBoard: generatedPuzzle.solution.cells.map { $0.value! },
             mistakeLimit: mistakeLimit,
+            errorMode: errorMode,
             requiresGuessing: generatedPuzzle.analysis.requiresGuessing
         )
     }

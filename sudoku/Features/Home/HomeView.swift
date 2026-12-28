@@ -10,6 +10,10 @@ struct HomeView: View {
     @Query(sort: \PuzzleProgress.updatedAt, order: .reverse) private var progressItems: [PuzzleProgress]
     @Query private var recordItems: [GameRecord]
     @State private var viewModel = HomeViewModel()
+    /// 뱅크 import·보충 lifecycle 소유자(6-3b). 전용 ModelContext는 coordinator가 만들고,
+    /// Home은 여러 자식(GameView)이 하나의 refill worker 참조를 공유하도록 수명만 보유한다.
+    @State private var bankCoordinator: PuzzleBankCoordinator?
+    @State private var bankSetupErrorMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -55,6 +59,19 @@ struct HomeView: View {
                 Text("새 게임")
                     .font(.headline)
 
+                if let bankSetupErrorMessage {
+                    HStack(spacing: 8) {
+                        Text(bankSetupErrorMessage)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("다시 시도") {
+                            Task { await setUpBankIfNeeded() }
+                        }
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 40)
+                }
+
                 ForEach(Difficulty.allCases, id: \.self) { difficulty in
                     NavigationLink {
                         gameView(requestedDifficulty: difficulty, restoredState: nil)
@@ -66,6 +83,7 @@ struct HomeView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .padding(.horizontal, 40)
+                    .disabled(!isUITesting && bankCoordinator == nil)
                     .accessibilityIdentifier(difficulty == .easy ? "start_game" : "start_game_\(difficulty.rawValue)")
                 }
 
@@ -75,8 +93,16 @@ struct HomeView: View {
             .task(id: persistenceMembership) {
                 start()
             }
+            .task {
+                await setUpBankIfNeeded()
+            }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { viewModel.refresh() }
+                if phase == .active {
+                    viewModel.refresh()
+                    bankCoordinator?.startRefillIfNeeded()
+                } else if phase == .background, let bankCoordinator {
+                    Task { await bankCoordinator.cancelRefillAndWait() }
+                }
             }
         }
     }
@@ -100,8 +126,36 @@ struct HomeView: View {
         viewModel.start(
             progressRepository: progressRepository,
             recordRepository: recordRepository,
-            userID: session.userId
+            userID: session.userId,
+            legacyErrorMode: GameErrorMode.from(settings.errorMode)
         )
+    }
+
+    /// 뱅크 번들을 최초 1회 멱등 import하고 보충을 시작한다. UI 테스트 빌드는 뱅크를
+    /// 쓰지 않으므로(결정적 fixture puzzleFactory) 건드리지 않는다.
+    private func setUpBankIfNeeded() async {
+        guard !isUITesting, bankCoordinator == nil else { return }
+        let coordinator = PuzzleBankCoordinator(container: modelContext.container)
+        guard let bundle = Self.loadBundledPuzzleBank() else {
+            bankSetupErrorMessage = "퍼즐 데이터를 불러오지 못했습니다."
+            return
+        }
+        do {
+            try coordinator.importBundleIfNeeded(bundle: bundle)
+        } catch {
+            bankSetupErrorMessage = "퍼즐 데이터를 준비하지 못했습니다."
+            return
+        }
+        bankCoordinator = coordinator
+        bankSetupErrorMessage = nil
+        coordinator.startRefillIfNeeded()
+    }
+
+    private static func loadBundledPuzzleBank() -> PuzzleBankBundleDocument? {
+        guard let url = Bundle.main.url(forResource: "PuzzleBank", withExtension: "json"),
+            let data = try? Data(contentsOf: url)
+        else { return nil }
+        return try? JSONDecoder().decode(PuzzleBankBundleDocument.self, from: data)
     }
 
     private func gameView(requestedDifficulty: Difficulty, restoredState: GameState?) -> some View {
@@ -117,11 +171,25 @@ struct HomeView: View {
         )
     }
 
-    private var puzzleFactory: @Sendable (Difficulty) throws -> GeneratedPuzzle {
+    /// 뱅크 기반 서브 계약(6-3b). UI 테스트는 결정적 fixture를 유지해야 하므로 뱅크를
+    /// 거치지 않는다 — foreground 생성 fallback을 만들지 않는 것(9-2절)과 별개로, 테스트
+    /// 결정성 자체가 이 조건이다.
+    ///
+    /// 클로저 타입 자체는 `@MainActor`가 아니다(`GameViewModel.puzzleFactory` 문서 참조) —
+    /// `startIfNeeded()`의 `Task.detached` worker가 이 클로저를 MainActor 밖에서 호출해야 하는
+    /// 6-3a 불변식을 지키기 위해서다. SwiftData 접근은 MainActor 격리된 coordinator 메서드를
+    /// `await`하는 지점에서만 hop한다.
+    private var puzzleFactory: @Sendable (Difficulty) async throws -> GeneratedPuzzle {
         if isUITesting {
             return { difficulty in Self.uiTestPuzzle(difficulty: difficulty) }
         }
-        return { try PuzzleGenerator.generate(difficulty: $0) }
+        let coordinator = bankCoordinator
+        return { difficulty in
+            guard let coordinator else {
+                throw PuzzleBankUnavailableError.temporarilyUnavailable
+            }
+            return try await coordinator.serve(difficulty: difficulty)
+        }
     }
 
     private var isUITesting: Bool {
@@ -160,5 +228,5 @@ struct HomeView: View {
     HomeView()
         .environment(AppSession())
         .environment(AppSettings())
-        .modelContainer(for: [PuzzleProgress.self, GameRecord.self], inMemory: true)
+        .modelContainer(for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self], inMemory: true)
 }

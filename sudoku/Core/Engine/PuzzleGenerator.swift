@@ -32,11 +32,15 @@
 /// solution: 유일한 정답 보드.
 /// difficulty: 실제 난이도 등급.
 /// analysis: 상세 난이도 분석 결과.
+/// skeletonID: 뱅크에서 서브된 경우 canonical 골격 id(6-3b). `PuzzleGenerator.generate`
+///   자체는 뱅크를 모르므로 이 필드를 채우지 않는다(nil) — `ServePuzzleUseCase`가 뱅크
+///   항목의 id를 그대로 옮겨 담는다.
 nonisolated struct GeneratedPuzzle: Sendable, Equatable {
     let puzzle: Board
     let solution: Board
     let difficulty: Difficulty
     let analysis: DifficultyAnalysis
+    var skeletonID: String? = nil
 }
 
 // MARK: - PuzzleGenerationError

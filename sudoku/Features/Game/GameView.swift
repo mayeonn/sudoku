@@ -21,7 +21,7 @@ struct GameView: View {
         errorMode: AppSettings.ErrorMode = .immediate,
         errorLimitEnabled: Bool = true,
         userID: String? = nil,
-        puzzleFactory: @escaping @Sendable (Difficulty) throws -> GeneratedPuzzle = {
+        puzzleFactory: @escaping @Sendable (Difficulty) async throws -> GeneratedPuzzle = {
             try PuzzleGenerator.generate(difficulty: $0)
         }
     ) {
@@ -250,6 +250,7 @@ struct GameView: View {
     let container = try! ModelContainer(
         for: PuzzleProgress.self,
         GameRecord.self,
+        PuzzleBankEntry.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true)
     )
     GameView(
