@@ -12,10 +12,11 @@ struct MainTabView: View {
             SettingsView()
                 .tabItem { Label("설정", systemImage: "gearshape") }
         }
+        .tint(AppPalette.accent)
     }
 }
 
-#Preview {
+#Preview("메인 탭") {
     MainTabView()
         .environment(AppSession())
         .environment(AppSettings())

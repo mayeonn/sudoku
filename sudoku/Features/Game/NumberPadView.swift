@@ -24,6 +24,7 @@
 //   한 번의 누름에서 정확히 한 콜백만 발생하도록 보장한다.
 
 import SwiftUI
+import os
 
 // MARK: - NumberPadView
 
@@ -69,7 +70,7 @@ struct NumberPadView: View {
 private struct NumberPadButton: View {
 
     /// Long Press 성립 기준 시간.
-    private static let longPressDuration: TimeInterval = 0.4
+    private static let longPressDuration: TimeInterval = 0.3
 
     let number: Int
     let remaining: Int
@@ -81,6 +82,8 @@ private struct NumberPadButton: View {
     /// 누르고 있는 중인지. 누름이 끝나거나 취소되면 `@GestureState`가 초기값(false)으로
     /// **자동 복귀**하므로 해제 처리를 따로 두지 않는다.
     @GestureState private var isPressing = false
+    @State private var isTouchActive = false
+    @State private var touchToPressedInterval: OSSignpostIntervalState?
 
     var body: some View {
         let base =
@@ -112,7 +115,26 @@ private struct NumberPadButton: View {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
                         .updating($isPressing) { _, pressing, _ in pressing = true }
+                        .onChanged { _ in
+                            guard !isTouchActive else { return }
+                            isTouchActive = true
+                            touchToPressedInterval = SudokuPerformanceSignposts.inputSignposter.beginInterval(
+                                "NumberTouchDownToPressed",
+                                "number=\(number)"
+                            )
+                        }
+                        .onEnded { _ in
+                            isTouchActive = false
+                        }
                 )
+                .onChange(of: isPressing) { _, pressing in
+                    guard pressing, let touchToPressedInterval else { return }
+                    SudokuPerformanceSignposts.inputSignposter.endInterval(
+                        "NumberTouchDownToPressed",
+                        touchToPressedInterval
+                    )
+                    self.touchToPressedInterval = nil
+                }
         }
     }
 
@@ -146,23 +168,26 @@ private struct NumberPadButton: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(
+            isPinned || isPressing ? AppPalette.selection : AppPalette.controlSurface,
+            in: RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+        )
         // 고정 숫자 강조 테두리.
         //
         // `isPressing`을 함께 보는 이유: 고정 강조가 `isPinned`만 따르면 Long Press가 **성립한
-        // 뒤에야**(0.4초 경과 후) 켜진다. 누르는 동안 아무 반응이 없어 눌리고 있는지 알 수 없다.
+        // 뒤에야**(0.3초 경과 후) 켜진다. 누르는 동안 아무 반응이 없어 눌리고 있는지 알 수 없다.
         // 누름 시작부터 같은 테두리를 켜면 성립 시 `isPinned`가 이어받아 표시가 끊기지 않는다.
         // 짧은 탭에서는 테두리가 잠깐 보이고 사라진다 — 일반적인 누름 피드백이다.
         .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.accentColor, lineWidth: isPinned || isPressing ? 2.5 : 0)
+            RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+                .strokeBorder(AppPalette.accent, lineWidth: isPinned || isPressing ? 2.5 : 0)
         }
     }
 }
 
 // MARK: - Preview
 
-#Preview {
+#Preview("숫자 패드") {
     VStack(spacing: 24) {
         // 고정 숫자 없음. 2와 5는 완성.
         NumberPadView(

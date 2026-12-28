@@ -1,0 +1,73 @@
+// AppPalette.swift
+// sudoku
+
+import SwiftUI
+import UIKit
+
+/// Accent asset과 iOS 의미색을 조합한 앱 팔레트.
+/// 고정 의미색의 반투명 상태는 대비 증가 환경에서 alpha를 함께 올린다.
+enum AppPalette {
+    static let background = Color(uiColor: .systemBackground)
+    static let cardSurface = Color(uiColor: .secondarySystemBackground)
+    static let controlSurface = Color(uiColor: .secondarySystemFill)
+    static let divider = Color(uiColor: .separator)
+
+    /// 앱 accent의 단일 원천은 Asset Catalog의 AccentColor다.
+    static let accent = Color.accentColor
+
+    static let related = accent.opacity(0.08)
+    static let sameNumber = adaptiveFill(
+        base: { _ in .systemTeal },
+        lightAlpha: 0.18,
+        darkAlpha: 0.26,
+        highContrastAlpha: 0.36
+    )
+    static let pencilMatchText = Color(uiColor: .systemTeal)
+    static let selection = accent.opacity(0.24)
+    static let errorFill = adaptiveFill(
+        base: { _ in .systemRed },
+        lightAlpha: 0.18,
+        darkAlpha: 0.22,
+        highContrastAlpha: 0.34
+    )
+    static let errorText = Color(uiColor: .systemRed)
+    static let hintEvidence = adaptiveFill(
+        base: { _ in .systemYellow },
+        lightAlpha: 0.15,
+        darkAlpha: 0.18,
+        highContrastAlpha: 0.28
+    )
+    static let hintTarget = adaptiveFill(
+        base: { _ in .systemOrange },
+        lightAlpha: 0.30,
+        darkAlpha: 0.34,
+        highContrastAlpha: 0.46
+    )
+    static let hintBorder = Color(uiColor: .systemOrange)
+    static let gridLine = Color(uiColor: .separator)
+    static let gridBoxLine = adaptiveFill(
+        base: { _ in .label },
+        lightAlpha: 0.78,
+        darkAlpha: 0.78,
+        highContrastAlpha: 1
+    )
+
+    private static func adaptiveFill(
+        base: @escaping (UITraitCollection) -> UIColor,
+        lightAlpha: CGFloat,
+        darkAlpha: CGFloat,
+        highContrastAlpha: CGFloat
+    ) -> Color {
+        Color(
+            uiColor: UIColor { traits in
+                let alpha: CGFloat
+                if traits.accessibilityContrast == .high {
+                    alpha = highContrastAlpha
+                } else {
+                    alpha = traits.userInterfaceStyle == .dark ? darkAlpha : lightAlpha
+                }
+                return base(traits).resolvedColor(with: traits).withAlphaComponent(alpha)
+            }
+        )
+    }
+}

@@ -54,10 +54,23 @@ final class GameViewModel {
     /// 그 경로는 플레이어 자신의 입력이 원인이고 그 입력이 이미 피드백을 주므로,
     /// 여기서 경고를 더하면 정상 입력이 거부된 것처럼 읽힌다.
     private(set) var hintUnavailableTick = 0
-    private(set) var state: GameState?
-    private(set) var loadState: LoadState = .loading
-    private(set) var hintSession: HintSession?
-    private(set) var isResolvingHint = false
+    /// 도메인 상태는 규칙·undo·영속화의 단일 원본이고 View가 직접 관찰하지 않는다.
+    /// 모든 변경은 아래 property observer가 presentation projection을 다시 만들며, 값이 실제로
+    /// 달라진 projection만 게시한다. 호출자가 갱신 범위를 수동으로 선택하는 경로는 없다.
+    @ObservationIgnored private(set) var state: GameState? {
+        didSet { synchronizePresentation() }
+    }
+    private(set) var boardViewState = GameBoardViewState.empty
+    private(set) var headerViewState = GameHeaderViewState.empty
+    private(set) var loadState: LoadState = .loading {
+        didSet { synchronizePresentation() }
+    }
+    private(set) var hintSession: HintSession? {
+        didSet { synchronizePresentation() }
+    }
+    private(set) var isResolvingHint = false {
+        didSet { synchronizePresentation() }
+    }
     /// **가장 최근에 시작된** 퍼즐 생성 detached worker. 취소된 뒤에는 nil이다.
     ///
     /// getter가 internal인 것은 `hintTask`와 같은 이유의 의도적 노출이다(6-3a 리뷰 반영) —
@@ -84,7 +97,9 @@ final class GameViewModel {
     /// undo 스택은 GameState 전체가 아니라 되돌림 대상(BoardEdit)만 담는다.
     /// 메모리 전용 프로퍼티이며 영속화(GameProgressRepository)는 GameStateSnapshot만 인코딩하므로
     /// 이 타입 변경은 저장 포맷에 영향이 없다.
-    private var undoStack: [BoardEdit] = []
+    @ObservationIgnored private var undoStack: [BoardEdit] = [] {
+        didSet { synchronizePresentation() }
+    }
     private var isNewDrag = false
     private let requestedDifficulty: Difficulty
     private let progressRepository: any GameProgressRepository
@@ -138,31 +153,26 @@ final class GameViewModel {
             state = Self.normalizedRestoredState(restoredState)
             loadState = .ready
         }
+        synchronizePresentation()
     }
 
-    var values: [Int?] { state?.values ?? Array(repeating: nil, count: 81) }
-    var isGiven: [Bool] { state?.isGiven ?? Array(repeating: false, count: 81) }
-    var pencilMarks: [Set<Int>] { state?.pencilMarks ?? Array(repeating: [], count: 81) }
-    var inputMode: InputMode { state?.inputMode ?? .normal }
-    var fixedMode: FixedNumberMode { state?.fixedMode ?? .inactive }
+    var values: [Int?] { boardViewState.values }
+    var isGiven: [Bool] { boardViewState.isGiven }
+    var pencilMarks: [Set<Int>] { boardViewState.pencilMarks }
+    var inputMode: InputMode { boardViewState.inputMode }
+    var fixedMode: FixedNumberMode { boardViewState.fixedMode }
     /// 힌트 시트가 열려 있는 동안에는 undo도 막는다. 시트가 지목한 보드가 바뀌면
     /// 설명과 강조가 어긋나기 때문이다.
-    var canUndo: Bool {
-        loadState == .ready && !(state?.isCompleted ?? true) && !(state?.isFailed ?? true)
-            && !undoStack.isEmpty && hintSession == nil
-    }
-    var mistakeCount: Int { state?.mistakeCount ?? 0 }
-    var mistakeLimit: Int? { state?.mistakeLimit }
+    var canUndo: Bool { boardViewState.canUndo }
+    var mistakeCount: Int { headerViewState.mistakeCount }
+    var mistakeLimit: Int? { headerViewState.mistakeLimit }
     /// 툴바 배지에 표시할 **남은** 무료 힌트 수.
     /// GameToolbarView의 시그니처(`hintCount`)와 tool_hint 식별자를 유지하려고 이름을 그대로 둔다.
-    var hintCount: Int { state?.remainingFreeHints ?? 0 }
-    var elapsedTimeText: String { Self.formatElapsedTime(state?.elapsedSeconds ?? 0) }
+    var hintCount: Int { boardViewState.hintCount }
+    var elapsedTimeText: String { headerViewState.elapsedTimeText }
     /// 헤더와 완료 기록이 같은 점수 정책을 사용한다. 진행 중에는 현재 시간·오답 수에 따라
     /// 파생하고, 아직 퍼즐이 준비되지 않았을 때만 0을 표시한다.
-    var score: Int {
-        guard let state else { return 0 }
-        return ScoreCalculator.score(for: state)
-    }
+    var score: Int { headerViewState.score }
 
     /// 숫자패드에 표시할 "남은 개수". **보드에 놓인 개수** 기준이다(정답 여부를 보지 않는다).
     ///
@@ -173,13 +183,7 @@ final class GameViewModel {
     /// **입력 가능 여부는 이 값으로 판단하지 않는다** — `completedNumbers`가 그 책임을 갖는다.
     /// 두 개념을 한 값에서 파생시켰던 것이 버그의 원인이었다(오답 2개로 표시 개수가 0이 되어
     /// 정답 칸이 비었는데도 입력이 막혔다).
-    var remainingCounts: [Int: Int] {
-        var placed = [Int: Int]()
-        for value in values {
-            if let value { placed[value, default: 0] += 1 }
-        }
-        return Dictionary(uniqueKeysWithValues: (1...9).map { ($0, max(9 - (placed[$0] ?? 0), 0)) })
-    }
+    var remainingCounts: [Int: Int] { boardViewState.remainingCounts }
 
     /// 더 입력할 곳이 없는 숫자 집합. 숫자패드가 이 숫자만 비활성화한다.
     ///
@@ -187,21 +191,11 @@ final class GameViewModel {
     /// 놓인 개수로 판단하면 오답이 섞였을 때 정답 칸이 남아 있는데도 입력이 막히고,
     /// 그 칸을 채울 방법이 사라진다(오답을 지워야 풀리는데 어느 칸이 오답인지 모른다).
     /// 정답 칸 하나를 지우면 이 집합에서 자동으로 빠지므로 별도 상태가 필요하지 않다.
-    var completedNumbers: Set<Int> {
-        guard let state else { return [] }
-        return Set((1...9).filter { isNumberCompleted($0, in: state) })
-    }
+    var completedNumbers: Set<Int> { boardViewState.completedNumbers }
 
-    var renderStates: [CellRenderState] {
-        guard let state else { return Array(repeating: .normal, count: 81) }
-        return CellRenderState.resolveBoard(
-            selectedIndices: state.selectedIndices,
-            relatedIndices: relatedIndices,
-            sameNumberIndices: sameNumberIndices,
-            hintHighlight: state.hintHighlight,
-            errorIndices: state.errorIndices
-        )
-    }
+    var pencilMarkHighlight: PencilMarkHighlight? { boardViewState.pencilMarkHighlight }
+
+    var renderStates: [CellRenderState] { boardViewState.renderStates }
 
     func startIfNeeded() {
         if state?.isCompleted == true {
@@ -323,21 +317,46 @@ final class GameViewModel {
     }
 
     func handleTap(index: Int) {
-        guard isUsableIndex(index), canAcceptInteraction else { return }
-        let preActionEdit = BoardEdit(state: state!)
-        state!.selectedIndices = GameInputGeometry.updatedSelection(
-            current: state!.selectedIndices, action: .tap, index: index)
-        if let fixed = state!.fixedMode.fixedNumber {
+        let interval = SudokuPerformanceSignposts.inputSignposter.beginInterval(
+            "CellReleaseToSelection",
+            "index=\(index)"
+        )
+        defer {
+            SudokuPerformanceSignposts.inputSignposter.endInterval(
+                "CellReleaseToSelection",
+                interval
+            )
+        }
+        guard isUsableIndex(index), canAcceptInteraction, var state else { return }
+        // 선택만 바뀌는 일반 탭은 undo 대상이 아니므로 81칸 BoardEdit을 만들지 않는다.
+        // 고정 입력은 같은 제스처에서 보드가 바뀔 수 있어 선택 변경 전 edit이 필요하다.
+        let preActionEdit = state.fixedMode.fixedNumber.map { _ in BoardEdit(state: state) }
+        state.selectedIndices = GameInputGeometry.updatedSelection(
+            current: state.selectedIndices, action: .tap, index: index)
+        if let fixed = state.fixedMode.fixedNumber {
             // Intended tradeoff: when a fixed-mode pencil input is fully rejected we restore the
             // pre-action board edit, which also rolls back the selection change made just above. So a
             // blocked cell is not left highlighted. If a future requirement wants "selection stays,
             // only the value input is blocked", revisit this rollback.
             // 롤백 대상이 BoardEdit이므로 누적값(오답 수·경과 시간·힌트 소모)은 되돌아가지 않는다.
-            if input(number: fixed, at: [index], undoEdit: preActionEdit) == .rejected {
-                rollBack(to: preActionEdit)
+            switch input(
+                number: fixed,
+                at: [index],
+                undoEdit: preActionEdit,
+                startingFrom: state
+            ) {
+            case .rejected:
+                if let preActionEdit {
+                    rollBack(to: preActionEdit)
+                }
+            case .ignored:
+                self.state = state
+            case .changed:
+                break
             }
         } else {
-            state!.highlightedNumber = state!.values[index]
+            state.highlightedNumber = state.values[index]
+            self.state = state
         }
     }
 
@@ -347,51 +366,100 @@ final class GameViewModel {
     }
 
     func handleDragSelect(index: Int) {
-        guard isUsableIndex(index), canAcceptInteraction else { return }
-        let preActionEdit = BoardEdit(state: state!)
+        guard isUsableIndex(index), canAcceptInteraction, var state else { return }
+        let preActionEdit = state.fixedMode.fixedNumber.map { _ in BoardEdit(state: state) }
         let action: GameInputGeometry.SelectionAction = isNewDrag ? .dragBegin : .dragMove
         isNewDrag = false
-        state!.selectedIndices = GameInputGeometry.updatedSelection(
-            current: state!.selectedIndices, action: action, index: index)
-        if let fixed = state!.fixedMode.fixedNumber {
-            if input(number: fixed, at: [index], undoEdit: preActionEdit) == .rejected {
-                rollBack(to: preActionEdit)
+        state.selectedIndices = GameInputGeometry.updatedSelection(
+            current: state.selectedIndices, action: action, index: index)
+        if let fixed = state.fixedMode.fixedNumber {
+            switch input(
+                number: fixed,
+                at: [index],
+                undoEdit: preActionEdit,
+                startingFrom: state
+            ) {
+            case .rejected:
+                if let preActionEdit {
+                    rollBack(to: preActionEdit)
+                }
+            case .ignored:
+                self.state = state
+            case .changed:
+                break
             }
         } else {
-            state!.highlightedNumber = nil
+            state.highlightedNumber = nil
+            self.state = state
         }
     }
 
     func handleNumberTap(number: Int) {
-        guard isUsableNumber(number), canAcceptInteraction else { return }
-        let preActionEdit = BoardEdit(state: state!)
+        let interval = SudokuPerformanceSignposts.inputSignposter.beginInterval(
+            "NumberReleaseToBoard",
+            "number=\(number)"
+        )
+        defer {
+            SudokuPerformanceSignposts.inputSignposter.endInterval(
+                "NumberReleaseToBoard",
+                interval
+            )
+        }
+        guard isUsableNumber(number), canAcceptInteraction, var state else { return }
+        // 선택이 없으면 숫자 강조/고정 모드 전이뿐이고 undo 항목이 생기지 않는다.
+        // 실제 입력 직전에만 이전 보드 상태를 복사한다.
+        let preActionEdit = state.selectedIndices.isEmpty ? nil : BoardEdit(state: state)
         // The fixed-mode transition (`afterTap`) and highlight are mode changes independent of the
         // value/candidate input. A fully rejected pencil input must not resurrect the fixed mode the
         // user just dismissed, so these transitions are kept even on `.rejected`. Since `input()`
         // returns `.rejected` without mutating `state`, there is nothing else to roll back here.
-        state!.fixedMode = state!.fixedMode.afterTap(number: number)
-        state!.highlightedNumber = number
-        if !state!.selectedIndices.isEmpty {
-            _ = input(number: number, at: state!.selectedIndices, undoEdit: preActionEdit)
+        state.fixedMode = state.fixedMode.afterTap(number: number)
+        state.highlightedNumber = number
+        let selectedIndices = state.selectedIndices
+        if selectedIndices.isEmpty {
+            self.state = state
+        } else {
+            switch input(
+                number: number,
+                at: selectedIndices,
+                undoEdit: preActionEdit,
+                startingFrom: state
+            ) {
+            case .changed:
+                break
+            case .ignored, .rejected:
+                // 입력이 거부돼도 이 제스처의 모드·강조 전이는 유지한다.
+                self.state = state
+            }
         }
     }
 
     func handleNumberLongPress(number: Int) {
+        let interval = SudokuPerformanceSignposts.inputSignposter.beginInterval(
+            "LongPressThresholdToPinned",
+            "number=\(number)"
+        )
+        defer {
+            SudokuPerformanceSignposts.inputSignposter.endInterval(
+                "LongPressThresholdToPinned",
+                interval
+            )
+        }
         guard isUsableNumber(number), canAcceptInteraction, var state else { return }
         state.fixedMode = state.fixedMode.afterLongPress(number: number)
         state.highlightedNumber = number
         state.selectedIndices = []
         self.state = state
-        saveProgress()
+        stageProgress()
     }
 
     func handleUndo() {
         // BoardEdit.apply는 실패할 수 없으므로(옵셔널 반환이 없다) "검증 실패로 undo가 조용히
         // 무동작"이 되는 경로가 없다. 되돌리는 값은 보드/선택/모드뿐이고, 오답 수·경과 시간·
         // 힌트 소모 같은 판 단위 누적값은 BoardEdit에 존재하지 않아 그대로 유지된다.
-        guard canUndo, let edit = undoStack.popLast() else { return }
+        guard canPerformUndo, let edit = undoStack.popLast() else { return }
         rollBack(to: edit)
-        saveProgress()
+        stageProgress()
     }
 
     /// BoardEdit을 현재 상태에 덮어써 되돌린다. 입력 경로에는 `state` 전체 교체가 없다.
@@ -414,27 +482,21 @@ final class GameViewModel {
         }
         state.errorIndices = recalculatedErrors(for: state)
         self.state = state
-        saveProgress()
+        stageProgress()
     }
 
     func handleTogglePencil() {
         guard canAcceptInteraction, var state else { return }
         state.inputMode = state.inputMode.toggled()
         self.state = state
-        saveProgress()
+        stageProgress()
     }
 
     // MARK: - 힌트 (5단계)
 
     /// 힌트를 열 수 있는지. **유일한 게이트**다.
     /// 시트 오픈 경로를 툴바 → requestHint() 하나로 유지해 게이트 우회를 막는다.
-    var canUseHint: Bool {
-        // canAcceptInteraction이 hintSession == nil을 이미 포함한다(시트 중복 오픈 차단).
-        // 잔여 판정은 표시용 별칭(hintCount)이 아니라 state에서 직접 읽는다.
-        // 별칭의 의미가 바뀌어도(예: 9단계에서 보상 힌트 합산) 게이트가 함께 흔들리지 않는다.
-        guard let state else { return false }
-        return canAcceptInteraction && !isResolvingHint && state.remainingFreeHints > 0
-    }
+    var canUseHint: Bool { boardViewState.canUseHint }
 
     /// 힌트 요청. 솔버는 nonisolated 동기 API이므로 Solver.swift의 규약대로 Task.detached로 감싼다.
     /// 연속 탭은 `isResolvingHint`(해석 중)와 `hintSession != nil`(시트 열림)이 함께 막는다.
@@ -447,7 +509,7 @@ final class GameViewModel {
     /// CancellationError를 포함한 실패는 `finishHintResolution`에 전달하지 않는다
     /// (post-await 취소 가드와 동치인 조기 반환).
     func requestHint() {
-        guard canUseHint, let state else { return }
+        guard canRequestHint, let state else { return }
         isResolvingHint = true
         // 해석 시점의 보드를 값으로 캡처한다. 결과가 돌아왔을 때 보드가 달라졌으면 폐기한다.
         let values = state.values
@@ -481,7 +543,7 @@ final class GameViewModel {
         guard hintSession != nil else { return }
         hintSession = nil
         state?.hintHighlight = .empty
-        saveProgress()
+        stageProgress()
     }
 
     /// 다음 페이지로. 전이 **규칙**은 `HintPage`가 소유하고 여기서는 상태만 옮긴다.
@@ -581,7 +643,7 @@ final class GameViewModel {
         // 힌트는 시트가 열리는 순간 소모한다. 페이지를 끝까지 보지 않아도 정답 위치 강조가
         // 이미 노출되므로 "적용 시점 소모"는 무료 힌트를 무제한으로 만드는 것과 같다.
         hintSession = HintSession(resolution: resolution)
-        saveProgress()
+        stageProgress()
     }
 
     /// - Returns: 한 칸이라도 실제로 채워졌는지.
@@ -620,8 +682,8 @@ final class GameViewModel {
         pushUndoEdit()
         state = updated
         // 저장은 하지 않는다. 이 함수의 유일한 호출자(handleHintApply)가 바로 뒤에
-        // dismissHint()를 호출하고, dismissHint()가 세션 정리·강조 비움·저장을
-        // 한 지점에서 수행한다. 여기서 저장하면 같은 행에 연속 2회 쓴다.
+        // dismissHint()를 호출하고, dismissHint()가 세션 정리·강조 비움·stage를
+        // 한 지점에서 수행한다. 여기서 따로 stage하면 같은 snapshot을 연속 2회 만든다.
         return true
     }
 
@@ -630,27 +692,13 @@ final class GameViewModel {
         state.elapsedSeconds += 1
         self.state = state
         if state.elapsedSeconds.isMultiple(of: 10) {
-            saveProgress()
+            stageProgress()
         }
     }
 
     func pauseTimerAndSave() {
         guard state != nil else { return }
         saveProgress()
-    }
-
-    private var relatedIndices: Set<Int> {
-        guard let state else { return [] }
-        return Set(
-            state.selectedIndices.flatMap { index in
-                let (row, column) = (index / 9, index % 9)
-                return Board.peers(row: row, column: column)
-            })
-    }
-
-    private var sameNumberIndices: Set<Int> {
-        guard let state, let number = state.highlightedNumber else { return [] }
-        return Set((0..<81).filter { state.values[$0] == number })
     }
 
     /// 판이 살아 있는지(로드 완료 + 미완료 + 미실패).
@@ -668,19 +716,35 @@ final class GameViewModel {
         isPlayable && hintSession == nil
     }
 
+    /// 액션 게이트는 presentation 값을 역참조하지 않는다. 도메인·메모리 상태에서 직접 판정하고,
+    /// 같은 결과를 projection에 전달해 View 표시와 실제 동작이 하나의 정책을 공유한다.
+    private var canPerformUndo: Bool {
+        isPlayable && !undoStack.isEmpty && hintSession == nil
+    }
+
+    private var canRequestHint: Bool {
+        guard let state else { return false }
+        return canAcceptInteraction && !isResolvingHint && state.remainingFreeHints > 0
+    }
+
     /// 한 번의 값/후보 입력.
     /// - Parameters:
     ///   - undoEdit: 이 입력이 되돌려야 할 시점의 BoardEdit. nil이면 현재 상태를 쌓는다.
     ///     탭/드래그처럼 선택 변경이 입력보다 먼저 일어나는 경로가 "선택 변경 전"을 넘긴다.
     ///   - mode: 입력 모드 강제. nil이면 플레이어의 현재 모드(state.inputMode)를 따른다.
     ///     힌트 적용은 연필 모드 여부와 무관하게 확정 숫자를 넣어야 하므로 .normal을 넘긴다.
+    ///   - startingFrom: 선택·고정 모드처럼 같은 사용자 액션에서 먼저 정한 상태. 이를 넘기면
+    ///     중간 상태를 게시하지 않고 실제 입력까지 합친 최종 `GameState`를 한 번만 게시한다.
     private func input(
         number: Int,
         at indices: Set<Int>,
         undoEdit: BoardEdit? = nil,
-        mode: InputMode? = nil
+        mode: InputMode? = nil,
+        startingFrom preparedState: GameState? = nil
     ) -> InputResult {
-        guard var state, !state.isCompleted, !state.isFailed else { return .ignored }
+        guard var state = preparedState ?? self.state, !state.isCompleted, !state.isFailed else {
+            return .ignored
+        }
         let targets = indices.filter { isUsableIndex($0) && !state.isGiven[$0] }
         guard !targets.isEmpty else { return .ignored }
         let effectiveMode = mode ?? state.inputMode
@@ -817,8 +881,17 @@ final class GameViewModel {
         } else if state.isFailed {
             deleteTerminalProgressIfNeeded()
         } else {
-            saveProgress()
+            stageProgress()
         }
+    }
+
+    /// 입력 콜백에서는 ModelContext까지만 갱신한다. SwiftData의 동기 context.save()를 매 탭마다
+    /// 실행하면 메인 run loop가 막혀 다음 Long Press의 0.3초 판정 타이머가 늦어지고, 사용자가
+    /// 충분히 눌렀는데도 Tap으로 오인될 수 있다. 명시적 디스크 flush는 scene 전환·화면 이탈과
+    /// 최초/종료 저장 경계에서만 수행하며, 그 사이에는 ModelContext autosave가 보조한다.
+    private func stageProgress() {
+        guard let state, !state.isCompleted, !state.isFailed else { return }
+        try? progressRepository.stageProgress(state)
     }
 
     private func saveProgress() {
@@ -847,18 +920,44 @@ final class GameViewModel {
         )
     }
 
+    // MARK: - Presentation projection
+
+    /// 도메인·메모리 상태에서 두 관찰 projection을 한 곳에서 만든다. 모든 원본 프로퍼티의
+    /// observer가 이 함수로 모이므로 mutation 호출자는 영향 영역을 선언하거나 revision을
+    /// 보정하지 않는다. Equatable 비교 뒤 실제로 달라진 projection만 대입해 타이머 tick이
+    /// 보드 소비자를 무효화하지 않는 경계를 보장한다.
+    private func synchronizePresentation() {
+        let board = GameBoardViewState(
+            state: state,
+            canUndo: canPerformUndo,
+            canUseHint: canRequestHint
+        )
+        if board != boardViewState {
+            boardViewState = board
+        }
+
+        let header: GameHeaderViewState
+        if let state {
+            header = GameHeaderViewState(
+                mistakeCount: state.mistakeCount,
+                mistakeLimit: state.mistakeLimit,
+                elapsedTimeText: ElapsedTimeFormatter.string(seconds: state.elapsedSeconds),
+                score: ScoreCalculator.score(for: state)
+            )
+        } else {
+            header = .empty
+        }
+        if header != headerViewState {
+            headerViewState = header
+        }
+    }
+
     private func isUsableIndex(_ index: Int) -> Bool {
         (0..<81).contains(index)
     }
 
     private func isUsableNumber(_ number: Int) -> Bool {
         (1...9).contains(number)
-    }
-
-    private static func formatElapsedTime(_ seconds: Int) -> String {
-        let minutes = seconds / 60
-        let seconds = seconds % 60
-        return String(format: "%02d:%02d", minutes, seconds)
     }
 
     private static func normalizedRestoredState(_ restoredState: GameState) -> GameState {

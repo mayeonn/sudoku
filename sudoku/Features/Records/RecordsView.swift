@@ -12,7 +12,9 @@ struct RecordsView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            ZStack {
+                AppPalette.background.ignoresSafeArea()
+
                 switch viewModel.loadState {
                 case .loading:
                     ProgressView("기록 불러오는 중")
@@ -37,95 +39,33 @@ struct RecordsView: View {
     }
 
     private func recordsContent(_ summary: PersonalRecordsSummary) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             Picker("난이도", selection: $selectedDifficulty) {
                 ForEach(Difficulty.allCases) { difficulty in
-                    Text(difficulty.displayName)
+                    Text(difficulty.presentation.title)
                         .tag(difficulty)
                         .accessibilityIdentifier("records_difficulty_tab_\(difficulty.rawValue)")
                 }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("records_difficulty_picker")
-            .padding(.horizontal)
+            .padding(.horizontal, AppStyle.screenPadding)
+            .padding(.vertical, 10)
+
+            Divider()
 
             TabView(selection: $selectedDifficulty) {
                 ForEach(Difficulty.allCases) { difficulty in
                     ScrollView {
-                        difficultyPage(summary.projection(for: difficulty))
-                            .padding(.horizontal)
-                            .padding(.bottom)
+                        DifficultyRecordsPage(projection: summary.projection(for: difficulty))
+                            .padding(.horizontal, AppStyle.screenPadding)
                     }
                     .tag(difficulty)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
         }
-        .padding(.top)
-    }
-
-    private func difficultyPage(_ projection: DifficultyRecordsProjection) -> some View {
-        let difficulty = projection.statistics.difficulty
-
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("전체 누적 통계")
-                .font(.headline)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(difficulty.displayName)
-                    .font(.title3.bold())
-                metric("완료 개수", "\(projection.statistics.completionCount)")
-                metric("평균 점수", projection.statistics.averageScore.map { String(format: "%.1f", $0) } ?? "-")
-                metric(
-                    "평균 시간",
-                    projection.statistics.averageElapsedSeconds.map { duration(Int($0.rounded())) } ?? "-")
-                metric("최고 점수", projection.statistics.highestScore.map { String($0) } ?? "-")
-                metric("최고 시간", projection.statistics.fastestElapsedSeconds.map(duration) ?? "-")
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .accessibilityIdentifier("records_statistics_\(difficulty.rawValue)")
-
-            Text("이번주 게임")
-                .font(.headline)
-                .padding(.top, 8)
-
-            if projection.weeklyRecords.isEmpty {
-                ContentUnavailableView("이번주 완료한 게임이 없습니다", systemImage: "calendar")
-                    .accessibilityIdentifier("weekly_records_empty_\(difficulty.rawValue)")
-            } else {
-                ForEach(projection.weeklyRecords) { record in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(record.completedAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.subheadline)
-                        HStack {
-                            Text(record.difficulty.displayName)
-                            Spacer()
-                            Text("\(record.score)점")
-                            Text(duration(record.elapsedSeconds))
-                        }
-                        .font(.body)
-                    }
-                    .padding(.vertical, 6)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("records_difficulty_content_\(difficulty.rawValue)")
-    }
-
-    private func metric(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-        }
-    }
-
-    private func duration(_ seconds: Int) -> String {
-        String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        .background(AppPalette.background)
     }
 
     private func start() {
@@ -133,7 +73,7 @@ struct RecordsView: View {
     }
 }
 
-#Preview {
+#Preview("기록") {
     RecordsView()
         .modelContainer(
             for: [PuzzleProgress.self, GameRecord.self, PuzzleBankEntry.self, PuzzleBankState.self],

@@ -45,7 +45,7 @@ struct GameToolbarView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            toolbarButton(
+            GameToolButton(
                 title: "취소",
                 systemImage: "arrow.uturn.backward",
                 identifier: "tool_undo",
@@ -54,7 +54,7 @@ struct GameToolbarView: View {
             )
             .disabled(!canUndo)
 
-            toolbarButton(
+            GameToolButton(
                 title: "지우기",
                 systemImage: "eraser",
                 identifier: "tool_erase",
@@ -62,17 +62,17 @@ struct GameToolbarView: View {
                 action: onErase
             )
 
-            toolbarButton(
+            GameToolButton(
                 title: "연필",
-                systemImage: isPencilMode ? "pencil.circle.fill" : "pencil",
+                systemImage: "pencil.and.scribble",
                 identifier: "tool_pencil",
                 isActive: isPencilMode,
                 action: onTogglePencil
             )
 
-            toolbarButton(
+            GameToolButton(
                 title: "힌트",
-                systemImage: "lightbulb",
+                systemImage: "bolt",
                 identifier: "tool_hint",
                 isActive: false,
                 badge: "\(max(hintCount, 0))",
@@ -83,39 +83,60 @@ struct GameToolbarView: View {
         }
         .padding(.horizontal, 8)
     }
+}
 
-    /// 아이콘 + 라벨 툴바 버튼. badge가 있으면 개수를 함께 표시한다.
-    /// - Parameter symbolBounceTrigger: 값이 바뀔 때 아이콘을 한 번 튀게 하는 트리거.
-    ///   기본값 0을 넘기는 버튼은 값이 변하지 않으므로 애니메이션이 발생하지 않는다.
-    private func toolbarButton(
-        title: String,
-        systemImage: String,
-        identifier: String,
-        isActive: Bool,
-        badge: String? = nil,
-        symbolBounceTrigger: Int = 0,
-        action: @escaping () -> Void
-    ) -> some View {
+/// 네 도구가 같은 아이콘 크기·라벨 위계·활성 표현을 공유하게 하는 게임 전용 컴포넌트.
+private struct GameToolButton: View {
+    let title: String
+    let systemImage: String
+    let identifier: String
+    let isActive: Bool
+    var badge: String?
+    var symbolBounceTrigger = 0
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: systemImage)
-                    .font(.title3)
+                    .font(AppTypography.toolIcon)
+                    .symbolRenderingMode(.monochrome)
+                    .frame(width: 28, height: 24)
                     .symbolEffect(.bounce, options: .nonRepeating, value: symbolBounceTrigger)
                 Text(badge.map { "\(title) \($0)" } ?? title)
-                    .font(.caption2)
+                    .font(AppTypography.toolLabel)
             }
             .frame(maxWidth: .infinity)
-            .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+            .padding(.vertical, 6)
+            .foregroundStyle(isActive ? AppPalette.accent : Color.primary)
+            .background(
+                isActive ? AppPalette.selection : Color.clear,
+                in: RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: AppStyle.controlCornerRadius)
+                    .stroke(isActive ? AppPalette.accent : Color.clear, lineWidth: 1.5)
+            }
         }
-        .buttonStyle(.plain)
-        // UI 테스트용 식별자.
+        .buttonStyle(GameToolbarPressStyle())
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// `.plain`이 제거하던 버튼 외형은 유지하면서 touch-down 피드백만 명시한다.
+/// 실제 action은 시스템 Button 계약대로 release에서 한 번 실행된다.
+private struct GameToolbarPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
 // MARK: - Preview
 
-#Preview {
+#Preview("게임 도구") {
     VStack(spacing: 24) {
         // undo 가능 + 힌트 있음.
         GameToolbarView(isPencilMode: false, canUndo: true, hintCount: 3, isHintEnabled: true)

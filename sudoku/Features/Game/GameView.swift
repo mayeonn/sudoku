@@ -4,7 +4,6 @@
 // 게임 플레이 화면의 조립 지점. 게임 규칙은 GameViewModel이 소유한다.
 
 import Combine
-import SwiftData
 import SwiftUI
 
 struct GameView: View {
@@ -86,6 +85,8 @@ struct GameView: View {
             // 5-1단계 실기 피드백("시트가 뜰 때 보드가 움직인다")에 대한 처방이다.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(AppPalette.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.warning, trigger: viewModel.rejectedPencilInput.tick) { _, _ in
             settings.hapticEnabled
         }
@@ -202,18 +203,14 @@ struct GameView: View {
     }
 
     private var headerSection: some View {
-        GameHeaderView(
-            score: viewModel.score,
-            mistakeCount: viewModel.mistakeCount,
-            mistakeLimit: viewModel.mistakeLimit,
-            elapsedTimeText: viewModel.elapsedTimeText
-        )
+        GameHeaderSection(viewModel: viewModel)
     }
 
     private var gridSection: some View {
         SudokuGridView(
             values: viewModel.values,
             isGiven: viewModel.isGiven,
+            pencilMarkHighlight: viewModel.pencilMarkHighlight,
             renderStates: viewModel.renderStates,
             pencilMarks: viewModel.pencilMarks,
             rejectedIndices: viewModel.rejectedPencilInput.indices,
@@ -253,17 +250,69 @@ struct GameView: View {
     }
 }
 
-#Preview {
-    let container = try! ModelContainer(
-        for: PuzzleProgress.self,
-        GameRecord.self,
-        PuzzleBankEntry.self,
-        PuzzleBankState.self,
-        configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-    )
+/// 타이머가 갱신될 때 이 작은 View만 다시 평가되게 하는 Observation 경계.
+/// GameView.body가 `headerViewState` 계산값을 직접 읽으면 그 의존성이 부모에 등록되어
+/// 1초마다 그리드·숫자패드까지 다시 조립된다.
+private struct GameHeaderSection: View {
+    let viewModel: GameViewModel
+
+    var body: some View {
+        GameHeaderView(
+            score: viewModel.score,
+            mistakeCount: viewModel.mistakeCount,
+            mistakeLimit: viewModel.mistakeLimit,
+            elapsedTimeText: viewModel.elapsedTimeText
+        )
+    }
+}
+
+#if DEBUG
+#Preview("게임") {
+    let repository = GamePreviewRepository()
     GameView(
-        progressRepository: SwiftDataGameProgressRepository(context: container.mainContext),
-        recordRepository: SwiftDataGameRecordRepository(context: container.mainContext)
+        restoredState: .preview,
+        progressRepository: repository,
+        recordRepository: repository
     )
         .environment(AppSettings())
 }
+
+@MainActor
+private final class GamePreviewRepository: GameProgressRepository, GameRecordRepository {
+    func loadProgresses() throws -> RestoredGameProgresses {
+        RestoredGameProgresses(active: nil, terminal: [])
+    }
+
+    func saveProgress(_ state: GameState) throws {}
+    func deleteProgress(attemptID: String) throws {}
+    func save(_ record: CompletedGameRecord) throws {}
+    func fetchAll() throws -> [CompletedGameRecord] { [] }
+}
+
+private extension GameState {
+    static var preview: GameState {
+        let solution = (0..<81).map { index in
+            let row = index / 9
+            let column = index % 9
+            return ((row * 3 + row / 3 + column) % 9) + 1
+        }
+        let emptyIndices: Set<Int> = [4, 10, 25, 39, 40, 41, 42, 70]
+        let puzzle = solution.enumerated().map { index, value in
+            emptyIndices.contains(index) ? nil : value
+        }
+
+        return GameState(
+            attemptID: "preview-attempt",
+            puzzleID: "preview-puzzle",
+            requestedDifficulty: .normal,
+            difficulty: .normal,
+            puzzleBoard: puzzle,
+            solutionBoard: solution,
+            selectedIndices: [40],
+            highlightedNumber: solution[40],
+            elapsedSeconds: 83,
+            requiresGuessing: false
+        )
+    }
+}
+#endif

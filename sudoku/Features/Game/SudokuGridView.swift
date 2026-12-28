@@ -11,10 +11,18 @@
 // - LongPressGesture는 이 그리드에 절대 추가하지 않는다(고정 모드는 NumberPad 전용).
 
 import SwiftUI
+import os
 
 // MARK: - SudokuGridView
 
 struct SudokuGridView: View {
+
+    /// 손가락이 머무는 동안에만 존재하는 UI 피드백이다. 선택/입력 도메인 상태와 분리해
+    /// touch-down에서 즉시 표시하되, 실제 콜백은 기존처럼 release 또는 drag에서만 확정한다.
+    private struct TouchFeedbackState {
+        var pressedIndex: Int?
+        var didBecomeDrag = false
+    }
 
     // MARK: 렌더 입력(값 주입)
 
@@ -23,6 +31,9 @@ struct SudokuGridView: View {
 
     /// 각 셀이 고정(given) 숫자인지 여부. count == 81, row-major.
     let isGiven: [Bool]
+
+    /// 강조 숫자와 그 숫자를 포함한 연필 메모 칸. 배경 상태와 분리해 글자만 강조한다.
+    var pencilMarkHighlight: PencilMarkHighlight?
 
     /// 각 셀의 렌더 상태. count == 81, row-major.
     /// 우선순위는 상위(GameView)가 이미 결정해 최종 상태만 전달한다.
@@ -61,6 +72,10 @@ struct SudokuGridView: View {
 
     /// 이번 제스처가 드래그로 판정되었는지. true면 종료 시 탭 콜백을 보내지 않는다.
     @State private var didDrag = false
+
+    /// `@GestureState`를 써서 제스처 취소·화면 전환에도 pressed 표시가 자동으로 사라지게 한다.
+    /// `didBecomeDrag`는 한 번 drag가 된 손가락이 시작점 근처로 돌아와도 tap 피드백을 되살리지 않는다.
+    @GestureState private var touchFeedback = TouchFeedbackState()
 
     var body: some View {
         // 부모가 배정한 정사각형 영역 안에서만 그린다.
@@ -111,12 +126,14 @@ struct SudokuGridView: View {
         return ZStack {
             Rectangle()
                 .fill(backgroundColor(for: state))
-            // 힌트 대상에만 테두리를 얹는다. 근거와 대상을 불투명도(0.35 vs 0.15)만으로
-            // 구분하면 다크 모드에서 한 덩어리로 보일 수 있으므로 대상에 두 번째 시각 채널을
-            // 준다. 대상은 보통 1~2칸이라 비용이 작다.
+            // 힌트 대상은 채움만으로 구분하지 않고 테두리까지 사용한다.
             if state == .hintTarget {
                 Rectangle()
-                    .strokeBorder(Color.yellow, lineWidth: max(1.5, cellSize * 0.06))
+                    .strokeBorder(AppPalette.hintBorder, lineWidth: max(1.5, cellSize * 0.06))
+            }
+            if touchFeedback.pressedIndex == index {
+                Rectangle()
+                    .fill(AppPalette.sameNumber)
             }
             cellContent(index: index, cellSize: cellSize)
         }
@@ -135,21 +152,32 @@ struct SudokuGridView: View {
                 .foregroundStyle(numberColor(index: index))
                 .minimumScaleFactor(0.5)
         } else if !pencilMarks[index].isEmpty {
-            pencilMarkGrid(pencilMarks[index], cellSize: cellSize)
+            pencilMarkGrid(
+                pencilMarks[index],
+                highlightedNumber: pencilMarkHighlight?.cellIndices.contains(index) == true
+                    ? pencilMarkHighlight?.number
+                    : nil,
+                cellSize: cellSize
+            )
         }
     }
 
     /// 연필 마크를 3×3 미니 그리드로 배치한다.
-    private func pencilMarkGrid(_ marks: Set<Int>, cellSize: CGFloat) -> some View {
+    private func pencilMarkGrid(
+        _ marks: Set<Int>,
+        highlightedNumber: Int?,
+        cellSize: CGFloat
+    ) -> some View {
         let markFont = cellSize * 0.22
         return VStack(spacing: 0) {
             ForEach(0..<3, id: \.self) { r in
                 HStack(spacing: 0) {
                     ForEach(0..<3, id: \.self) { c in
                         let number = r * 3 + c + 1
+                        let isMatch = number == highlightedNumber
                         Text(marks.contains(number) ? "\(number)" : " ")
-                            .font(.system(size: markFont))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: markFont, weight: isMatch ? .bold : .regular))
+                            .foregroundStyle(isMatch ? AppPalette.pencilMatchText : Color.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
@@ -173,7 +201,7 @@ struct SudokuGridView: View {
                 path.addLine(to: CGPoint(x: gridSize, y: position))
             }
         }
-        .stroke(Color.secondary.opacity(0.4), lineWidth: 0.5)
+        .stroke(AppPalette.gridLine, lineWidth: 0.5)
         .overlay(boxLines(gridSize: gridSize, cellSize: cellSize))
     }
 
@@ -188,7 +216,7 @@ struct SudokuGridView: View {
                 path.addLine(to: CGPoint(x: gridSize, y: position))
             }
         }
-        .stroke(Color.primary, lineWidth: 1.5)
+        .stroke(AppPalette.gridBoxLine, lineWidth: 1.5)
     }
 
     // MARK: - 제스처
@@ -198,11 +226,36 @@ struct SudokuGridView: View {
     /// 별도의 TapGesture와 충돌하지 않는다.
     private func dragGesture(gridSize: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($touchFeedback) { gesture, feedback, _ in
+                guard !feedback.didBecomeDrag else { return }
+                let kind = GameInputGeometry.classifyGesture(
+                    start: gesture.startLocation,
+                    current: gesture.location
+                )
+                if kind == .drag {
+                    feedback.didBecomeDrag = true
+                    feedback.pressedIndex = nil
+                } else if feedback.pressedIndex == nil {
+                    feedback.pressedIndex = GameInputGeometry.index(
+                        at: gesture.startLocation,
+                        gridSize: gridSize
+                    )
+                }
+            }
             .onChanged { gesture in
                 if !isGestureActive {
                     isGestureActive = true
                     lastDraggedIndex = nil
                     didDrag = false
+                    if let index = GameInputGeometry.index(
+                        at: gesture.startLocation,
+                        gridSize: gridSize
+                    ) {
+                        SudokuPerformanceSignposts.inputSignposter.emitEvent(
+                            "CellTouchDown",
+                            "index=\(index)"
+                        )
+                    }
                 }
 
                 let kind = GameInputGeometry.classifyGesture(
@@ -249,31 +302,28 @@ struct SudokuGridView: View {
     private func backgroundColor(for state: CellRenderState) -> Color {
         switch state {
         case .normal:
-            return Color(.systemBackground)
+            return AppPalette.cardSurface
         case .related:
-            return Color.accentColor.opacity(0.08)
+            return AppPalette.related
         case .sameNumber:
-            return Color.accentColor.opacity(0.18)
+            return AppPalette.sameNumber
         case .hintEvidence:
-            // 대상과 같은 색조의 옅은 채움. "같은 설명에 속한다"를 색조가, 역할을 채움 강도와
-            // 대상 쪽 테두리(cellView의 overlay)가 전달한다. 새 색조를 도입하지 않는 이유:
-            // accent(선택·관련·동일숫자) / red(오답) / yellow(힌트) 어휘가 이미 확립돼 있다.
-            return Color.yellow.opacity(0.15)
+            return AppPalette.hintEvidence
         case .hintTarget:
-            return Color.yellow.opacity(0.35)
+            return AppPalette.hintTarget
         case .selected:
-            return Color.accentColor.opacity(0.30)
+            return AppPalette.selection
         case .error:
-            return Color.red.opacity(0.30)
+            return AppPalette.errorFill
         }
     }
 
     /// 숫자 색상: 고정 숫자는 진하게, 오답은 빨강, 사용자 입력은 accent.
     private func numberColor(index: Int) -> Color {
         if renderStates[index] == .error {
-            return .red
+            return AppPalette.errorText
         }
-        return isGiven[index] ? .primary : .accentColor
+        return isGiven[index] ? .primary : AppPalette.accent
     }
 }
 
@@ -304,7 +354,7 @@ private struct RejectedCellShake: ViewModifier {
 
 // MARK: - Preview
 
-#Preview {
+#Preview("스도쿠 그리드") {
     // GameViewModel 없이 값 + no-op 클로저만으로 Preview 가능.
     var values = [Int?](repeating: nil, count: 81)
     values[0] = 5
@@ -322,11 +372,12 @@ private struct RejectedCellShake: ViewModifier {
     states[80] = .error
 
     var marks = [Set<Int>](repeating: [], count: 81)
-    marks[20] = [1, 4, 7]
+    marks[20] = [1, 3, 7]
 
     return SudokuGridView(
         values: values,
         isGiven: given,
+        pencilMarkHighlight: PencilMarkHighlight(number: 3, cellIndices: [20]),
         renderStates: states,
         pencilMarks: marks
     )
